@@ -1,0 +1,153 @@
+(* Grammar for Imperia *)
+
+(* Notation:
+    "x"     = literal terminal
+    x y     = sequence
+    x | y   = alternation
+    [x]     = optional
+    {x}     = zero or more repetitions
+    {x}+    = one or more repetitions
+    (x)     = grouping
+    x - y   = x excluding y
+    ? ... ? = special sequence / prose description
+*)
+
+(* Atomic Units *)
+xid-start    = ? Unicode code point with the XID_Start property ?;
+xid-continue = ? Unicode code point with the XID_Continue property ?;
+unicode-char = ? Unicode code points from U+0000 to U+10FFFF ?;
+number       = "0".."9";
+
+keyword    = "Program" | "Library" | "Or" | "And" | "Not" | "Str" | "Int" | "Int64" | "Float" | "Float64" | "Bool" | "Void" | "Char" | "Let" | "Const" | "Proclaim" | "If" | "Else" | "Case" | "When" | "Otherwise" | "For" | "While" | "In" | "Do" | "Try" | "Catch" | "Return" | "Break" | "Continue" | "Public" | "Private" | "Invoke" | "As" | "Func" | "Pure" | "Impure" | "Class" | "Trait" | "Enum" | "Struct" | "True" | "False" | "Null" | "When" | "Otherwise" | "Self" | "Alias" | "Raise" | "_";
+identifier = xid-start {xid-continue} - keyword;
+item       = identifier {"." identifier};
+
+(* Datatypes *)
+datatype = primitive-datatype | ("[" datatype "]") | ("(" datatype "," [datatype {"," datatype}] ")") | item ["<" datatype {"," datatype} ">"] | function-type | "Self";
+
+primitive-datatype = "Str" | "Int" | "Int64" | "Float" | "Float64" | "Bool" | "Void" | "Char";
+function-type      = "Func" "(" [datatype {"," datatype}] ")" [":" datatype];
+
+(* How do I define code? *)
+file = script-declaration {globals};
+
+program-declaration = "Program" identifier ";";
+library-declaration = "Library" identifier ";";
+script-declaration  = program-declaration | library-declaration;
+
+(* Expressions *)
+expression = comma-expression;
+
+(* Special Case Expressions *)
+lambda-param        = identifier ":" datatype;
+lambda-expression   = "Func" "|" [lambda-param {"," lambda-param}] "|" [":" datatype] (block-statement | ternary-expression);
+grouping-expression = "(" expression ")";
+init-field          = identifier [":" ternary-expression];
+struct-init         = item "{" [init-field {"," init-field}] "}";
+
+(* Precedance Ladder *)
+comma-expression          = cast-expression {"," cast-expression};
+cast-expression           = ternary-expression ["As" datatype];
+ternary-expression        = or-expression ["?" or-expression ":" ternary-expression];
+or-expression             = and-expression {"Or" and-expression};
+and-expression            = bitor-expression {"And" bitor-expression};
+bitor-expression          = bitxor-expression {"|" bitxor-expression};
+bitxor-expression         = bitand-expression {"^" bitand-expression};
+bitand-expression         = equality-expression {"&" equality-expression};
+equality-expression       = comparison-expression {("==" | "!=") comparison-expression};
+comparison-expression     = shift-expression {(">" | ">=" | "<" | "<=") shift-expression};
+shift-expression          = additive-expression {(">>" | "<<") additive-expression};
+additive-expression       = multiplicative-expression {("+" | "-") multiplicative-expression};
+multiplicative-expression = unary-expression {("*" | "/" | "%") unary-expression};
+unary-expression          = {"!" | "-" | "Not"} exponent-expression;
+exponent-expression       = postfix-expression | (postfix-expression "**" exponent-expression);
+postfix-expression        = primary-expression {("." identifier) | ("(" [ternary-expression {"," ternary-expression}] ")") | ("[" (expression | ([expression] ".." [expression])) "]")};
+primary-expression        = literal | grouping-expression | identifier | lambda-expression | struct-init;
+
+(* Statements *)
+statement            = expression-statement | globals-statement | block-statement | let-statement | assignment-statement | proclaim-statement | if-statement | case-statement | for-statement | while-statement | do-statement | try-statement | return-statement | continue-statement | break-statement | raise-statement;
+expression-statement = expression ";";
+globals-statement    = globals;
+block-statement      = "{" {statement} [expression] "}";
+assignment           = ("=" | "+=" | "-=" | "*=" | "/=" | "%=" | ">>=" | "<<=") ternary-expression;
+let-statement        = "Let" identifier (([":" datatype] assignment) | (":" datatype)) ";";
+lvalue               = ("Self" | identifier) {("." identifier) | ("[" expression "]")};
+assignment-statement = lvalue assignment ";";
+proclaim-statement   = "Proclaim" expression ";";
+raise-statement      = "Raise" expression ";";
+
+(* Control Flow Statements *)
+if-statement       = "If" "(" expression ")" block-statement ["Else" (block-statement | if-statement)];
+case-statement     = "Case" "(" expression ")" "{" {"When" "(" pattern ")" ":" block-statement}+ ["Otherwise" block-statement] "}";
+for-statement      = "For" identifier "In" expression [".." expression] block-statement;
+while-statement    = "While" "(" expression ")" block-statement;
+do-statement       = "Do" block-statement "While" "(" expression ")" ";";
+try-statement      = "Try" block-statement {"Catch" identifier ":" datatype block-statement}+;
+return-statement   = ("Return" [expression] ";");
+continue-statement = "Continue" ";";
+break-statement    = "Break" ";";
+
+(* Case Patterns *)
+pattern               = wildcard-pattern | literal-pattern | capture-pattern | struct-pattern | tuple-variant-pattern | tuple-pattern;
+wildcard-pattern      = "_";
+literal-pattern       = literal;
+capture-pattern       = identifier;
+struct-pattern        = item "{" [field-pattern {"," field-pattern}] "}";
+field-pattern         = identifier [":" pattern];
+tuple-variant-pattern = item "(" pattern {"," pattern} ")";
+tuple-pattern         = "(" pattern "," [pattern {"," pattern}] ")";
+
+(* Data Structure Modifiers *)
+visibility-modifier = "Public" | "Private";
+inherits-modifier   = ":" datatype {"," datatype};
+
+(* Generics *)
+generic-param  = identifier [":" item {"+" item}];
+generic-params = "<" generic-param {"," generic-param} ">";
+
+(* Imports *)
+import-declaration  = "Invoke" item ["As" identifier] ";"; 
+alias-declaration   = [visibility-modifier] "Alias" identifier [generic-params] "=" datatype ";";
+
+(* Functions *)
+function-declaration = [visibility-modifier] [purity-modifier] "Func" identifier [generic-params] "(" [parameter {"," parameter}] ")" [":" datatype] block-statement;
+purity-modifier      = "Pure" | "Impure";
+parameter            = "Self" | (identifier ":" datatype);
+
+(* Classes *)
+class-declaration = [visibility-modifier] "Class" identifier [generic-params] [inherits-modifier] "(" [field-declaration] ")" "{" {function-declaration} "}";
+field-declaration = [visibility-modifier] identifier ":" datatype {"," [visibility-modifier] identifier ":" datatype};
+
+(* Traits *)
+trait-declaration  = [visibility-modifier] "Trait" identifier [generic-params] [inherits-modifier] "{" {function-declaration | function-signature} "}";
+function-signature = [visibility-modifier] [purity-modifier] "Func" identifier [generic-params] "(" [parameter {"," parameter}] ")" [":" datatype] ";";
+
+(* Structs *)
+struct-declaration = [visibility-modifier] "Struct" identifier [generic-params] "{" [field-declaration] "}";
+
+(* Enums *)
+enum-variant     = identifier [(":" datatype) | ("(" datatype {"," datatype} ")")];
+enum-declaration = [visibility-modifier] "Enum" identifier [generic-params] "{" enum-variant {"," enum-variant} "}";
+
+(* Constants *)
+const-declaration = [visibility-modifier] "Const" identifier ":" datatype "=" ternary-expression ";";
+
+(* What can be defined as a Global? *)
+globals = import-declaration | function-declaration | class-declaration | trait-declaration | struct-declaration | enum-declaration | const-declaration | alias-declaration;
+
+(* Literals *)
+literal             = string-literal | char-literal | int-literal | float-literal | bool-literal | array-literal | tuple-literal | null-literal;
+string-literal      = ('"' {(unicode-char - '"') | ('\' unicode-char)} '"') | interpolated-string;
+interpolated-string = '`' {(unicode-char - ('`' | '{' | '}')) | ("{{") | ("}}") | ("${" expression "}")} '`';
+char-literal        = "'" ((unicode-char - "'") | ("\" unicode-char)) "'";
+int-literal         = {number}+;
+float-literal       = int-literal "." int-literal;
+bool-literal        = "True" | "False";
+array-literal       = "[" [ternary-expression {"," ternary-expression}] "]";
+tuple-literal       = "(" ternary-expression "," [ternary-expression {"," ternary-expression}] ")";
+null-literal        = "Null";
+
+(* Comments *)
+line-comment  = "//" {unicode-char - "\n"} ("\n" | ? end of file ?);
+block-comment = "/*" {block-comment | ? any unicode-char except the sequence "*/" ?} "*/";
+comments      = line-comment | block-comment;
