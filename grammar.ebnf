@@ -69,7 +69,7 @@ statement            = expression-statement | globals-statement | block-statemen
 expression-statement = expression ";";
 globals-statement    = globals;
 block-statement      = "{" {statement} [expression] "}";
-assignment           = ("=" | "+=" | "-=" | "*=" | "/=" | "%=" | ">>=" | "<<=") ternary-expression;
+assignment           = ("=" | "+=" | "-=" | "*=" | "/=" | "%=" | ">>=" | "<<=" | "|=" | "^=" | "&=" | "**=") ternary-expression;
 let-statement        = "Let" identifier (([":" datatype] assignment) | (":" datatype)) ";";
 lvalue               = ("Self" | identifier) {("." identifier) | ("[" expression "]")};
 assignment-statement = lvalue assignment ";";
