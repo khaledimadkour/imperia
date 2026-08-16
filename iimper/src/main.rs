@@ -7,6 +7,10 @@ use crate::{lexer::Lexer, token::Token};
 mod token_type;
 mod token;
 mod lexer;
+mod expression;
+mod pattern;
+mod statement;
+mod datatype;
 
 pub struct Imperia {
     had_error: bool
@@ -21,10 +25,10 @@ impl Imperia {
             println!("Usage: iimper [script]");
             exit(64); // Sysexit code EX_USAGE
         } else if args.len() == 2 {
-            // e.g. iimper example.impr
+            // e.g. ```iimper example.impr```
             imperia.run_file(&args[1])
         } else {
-            // e.g. iimper
+            // e.g. ```iimper```
             imperia.run_prompt();
         }
     }
