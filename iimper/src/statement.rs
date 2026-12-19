@@ -1,10 +1,13 @@
-use crate::token::Token;
+use crate::datatype::{DataType, Path};
 use crate::expression::Expression;
 use crate::pattern::Pattern;
-use crate::datatype::DataType;
+use crate::token::Token;
+use std::sync::Arc;
 
 #[derive(PartialEq, Clone, Debug)]
 pub enum Statement {
+    Program(Token),
+    Library(Token),
     Block(Block),
     Expr(ExprStatement),
     Let(Let),
@@ -18,8 +21,8 @@ pub enum Statement {
     DoWhile(DoWhile),
     Try(Try),
     Return(Return),
-    Break,
-    Continue,
+    Break(Token),
+    Continue(Token),
     Invoke(Invoke),
     Alias(Alias),
     Function(Function),
@@ -34,6 +37,8 @@ pub enum Statement {
 impl Statement {
     pub fn accept<T>(&self, visitor: &mut dyn Visitor<T>) -> T {
         match self {
+            Statement::Program(identifier) => visitor.visit_program_statement(identifier),
+            Statement::Library(identifier) => visitor.visit_library_statement(identifier),
             Statement::Block(expr) => visitor.visit_block_statement(expr),
             Statement::Expr(expr) => visitor.visit_expr_statement(expr),
             Statement::Let(expr) => visitor.visit_let_statement(expr),
@@ -47,8 +52,8 @@ impl Statement {
             Statement::DoWhile(expr) => visitor.visit_dowhile_statement(expr),
             Statement::Try(expr) => visitor.visit_try_statement(expr),
             Statement::Return(expr) => visitor.visit_return_statement(expr),
-            Statement::Break => visitor.visit_break_statement(),
-            Statement::Continue => visitor.visit_continue_statement(),
+            Statement::Break(keyword) => visitor.visit_break_statement(keyword),
+            Statement::Continue(keyword) => visitor.visit_continue_statement(keyword),
             Statement::Invoke(expr) => visitor.visit_invoke_statement(expr),
             Statement::Alias(expr) => visitor.visit_alias_statement(expr),
             Statement::Function(expr) => visitor.visit_function_statement(expr),
@@ -61,7 +66,10 @@ impl Statement {
         }
     }
 }
+
 pub trait Visitor<T> {
+    fn visit_program_statement(&mut self, identifier: &Token) -> T;
+    fn visit_library_statement(&mut self, identifier: &Token) -> T;
     fn visit_block_statement(&mut self, statement: &Block) -> T;
     fn visit_expr_statement(&mut self, statement: &ExprStatement) -> T;
     fn visit_let_statement(&mut self, statement: &Let) -> T;
@@ -75,8 +83,8 @@ pub trait Visitor<T> {
     fn visit_dowhile_statement(&mut self, statement: &DoWhile) -> T;
     fn visit_try_statement(&mut self, statement: &Try) -> T;
     fn visit_return_statement(&mut self, statement: &Return) -> T;
-    fn visit_break_statement(&mut self) -> T;
-    fn visit_continue_statement(&mut self) -> T;
+    fn visit_break_statement(&mut self, keyword: &Token) -> T;
+    fn visit_continue_statement(&mut self, keyword: &Token) -> T;
     fn visit_invoke_statement(&mut self, statement: &Invoke) -> T;
     fn visit_alias_statement(&mut self, statement: &Alias) -> T;
     fn visit_function_statement(&mut self, statement: &Function) -> T;
@@ -91,48 +99,49 @@ pub trait Visitor<T> {
 #[derive(PartialEq, Clone, Debug)]
 pub struct Block {
     pub statements: Vec<Statement>,
-    pub trailing_expr: Option<Expression>,
+    pub trailing_expr: Option<Arc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct ExprStatement {
-    pub expression: Expression,
+    pub expression: Arc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Let {
     pub name: Token,
     pub datatype: Option<DataType>,
-    pub initializer: Option<Expression>,
+    pub initializer: Option<Arc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Assign {
-    pub target: Expression,
+    pub target: Arc<Expression>,
     pub operator: Token,
-    pub value: Expression,
+    pub value: Arc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Proclaim {
-    pub expression: Expression,
+    pub expression: Arc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Raise {
-    pub expression: Expression,
+    pub keyword: Token,
+    pub expression: Arc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct If {
-    pub condition: Expression,
+    pub condition: Arc<Expression>,
     pub then_branch: Box<Statement>,
     pub else_branch: Option<Box<Statement>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Case {
-    pub subject: Expression,
+    pub subject: Arc<Expression>,
     pub arms: Vec<CaseArm>,
     pub otherwise_branch: Option<Box<Statement>>,
 }
@@ -140,21 +149,21 @@ pub struct Case {
 #[derive(PartialEq, Clone, Debug)]
 pub struct For {
     pub name: Token,
-    pub iterable: Expression,
-    pub range_end: Option<Expression>,
+    pub iterable: Arc<Expression>,
+    pub range_end: Option<Arc<Expression>>,
     pub body: Box<Statement>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct While {
-    pub condition: Expression,
+    pub condition: Arc<Expression>,
     pub body: Box<Statement>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct DoWhile {
     pub body: Box<Statement>,
-    pub condition: Expression,
+    pub condition: Arc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -166,12 +175,12 @@ pub struct Try {
 #[derive(PartialEq, Clone, Debug)]
 pub struct Return {
     pub keyword: Token,
-    pub value: Option<Expression>,
+    pub value: Option<Arc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Invoke {
-    pub path: Vec<Token>,
+    pub path: Path,
     pub alias: Option<Token>,
 }
 
@@ -244,7 +253,7 @@ pub struct Const {
     pub visibility: Option<Token>,
     pub name: Token,
     pub datatype: DataType,
-    pub value: Expression,
+    pub value: Arc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -263,7 +272,7 @@ pub struct Field {
 #[derive(PartialEq, Clone, Debug)]
 pub struct GenericParam {
     pub name: Token,
-    pub bounds: Vec<DataType>,
+    pub bounds: Vec<Path>,
 }
 
 #[derive(PartialEq, Clone, Debug)]

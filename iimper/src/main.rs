@@ -1,8 +1,8 @@
 use std::{
-    env, fs, io::{self, ErrorKind, Write}, process::exit
+    env, fs, io::{self, ErrorKind, Write}, path::PathBuf, process::exit, sync::Arc
 };
 
-use crate::{lexer::Lexer, token::Token};
+use crate::{lexer::Lexer, token::{SourceFile, Token}};
 
 mod token_type;
 mod token;
@@ -13,12 +13,15 @@ mod statement;
 mod datatype;
 
 pub struct Imperia {
-    had_error: bool
+    is_repl: bool,
+    had_error: bool,
+    script_dir: Option<PathBuf>,
+    sources: Vec<Arc<SourceFile>>,
 }
 
 impl Imperia {
     fn main() {
-        let mut imperia = Imperia {had_error: false};
+        let mut imperia = Imperia {is_repl: false, had_error: false, script_dir: None, sources: vec![]};
         let args: Vec<String> = env::args().collect();
 
         if args.len() > 2 {
@@ -29,12 +32,14 @@ impl Imperia {
             imperia.run_file(&args[1])
         } else {
             // e.g. ```iimper```
+            imperia.is_repl = true;
             imperia.run_prompt();
         }
     }
 
     /// Runs the Imperia file
     fn run_file(&mut self, path: &str) {
+        self.script_dir = std::path::Path::new(path).parent().map(|parent| parent.to_path_buf());
         let contents = match fs::read_to_string(path) {
             Ok(c) => c,
             Err(e) => {
@@ -47,7 +52,7 @@ impl Imperia {
                 exit(66); // Sysexit code EX_NOINPUT
             }
         };
-        self.run(&contents);
+        self.run(&contents, path);
 
         if self.had_error { exit(65); /* Sysexit code EX_DATAERR */ }
     }
@@ -66,14 +71,16 @@ impl Imperia {
                 Ok(_) => (),
             };
 
-            self.run(&line);
+            self.run(&line, "<stdin>");
             self.had_error = false;
         }
     }
 
     /// Scans the tokens and outputs them using the Lexer
-    fn run(&mut self, source: &str) {
-        let lexer: Lexer = Lexer::new(source.chars().collect());
+    fn run(&mut self, source: &str, name: &str) {
+        self.sources.clear();
+        self.sources.push(Arc::new(SourceFile::new(name, source)));
+        let lexer: Lexer = Lexer::new(source.chars().collect(), name);
         let tokens: Vec<Token> = lexer.scan_tokens(self);
 
         for token in tokens {
@@ -81,15 +88,59 @@ impl Imperia {
         }
     }
 
-    fn error(&mut self, line: u32, message: &str) {
-        self.report(line, "", message);
-    }
-
-    /// Prints error and its location
-    fn report(&mut self, line: u32, place: &str, message: &str) {
-        eprintln!("[line {}] Error {}: {}", line, place, message);
+    fn error(&mut self, line: u32, column: u32, message: &str) {
+        self.report_at(line, Some(column), 1, message, None);
         self.had_error = true;
     }
+
+    /// Prints an error diagnostic with its source line and a caret under the token.
+    fn report_at(&mut self, line: u32, column: Option<u32>, length: usize, message: &str, source: Option<Arc<SourceFile>>) {
+        let color = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let (bold, red, blue, reset) = if color {
+            ("\x1b[1m", "\x1b[31m", "\x1b[34m", "\x1b[0m")
+        } else {
+            ("", "", "", "")
+        };
+
+        eprintln!("{}{}error{}: {}", bold, red, reset, message);
+
+        let source = source.or_else(|| self.sources.last().cloned());
+        let name = source.as_ref().map(|source| source.name.clone()).unwrap_or_else(|| "<script>".to_string());
+        match column {
+            Some(column) if column > 0 => eprintln!("{} --> {}:{}:{}", blue, name, line, column),
+            _ => eprintln!("{} --> {}:{}", blue, name, line),
+        }
+
+        let Some(source) = source else {
+            return;
+        };
+        let Some(text) = source.text.split('\n').nth(line.saturating_sub(1) as usize) else {
+            return;
+        };
+        let text = text.trim_end_matches('\r');
+        let number = line.to_string();
+        let gutter = " ".repeat(number.len());
+
+        eprintln!("{}{} |{}", blue, gutter, reset);
+        eprintln!("{}{} |{} {}", blue, number, reset, text);
+
+        if let Some(column) = column {
+            if column > 0 {
+                let prefix: usize = text.chars().take(column as usize - 1).map(display_width).sum();
+                let width: usize = text.chars()
+                    .skip(column as usize - 1)
+                    .take(length.max(1))
+                    .map(display_width)
+                    .sum::<usize>()
+                    .max(1);
+                eprintln!("{}{} |{} {}{}{}{}", blue, gutter, reset, " ".repeat(prefix), red, "^".repeat(width), reset);
+            }
+        }
+    }
+}
+
+fn display_width(character: char) -> usize {
+    if character == '\t' { 4 } else { 1 }
 }
 
 fn main() { Imperia::main(); }
