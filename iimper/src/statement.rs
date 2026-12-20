@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::rc::Rc;
 
 use crate::{
     datatype::{DataType, Path},
@@ -102,49 +102,49 @@ pub trait Visitor<T> {
 #[derive(PartialEq, Clone, Debug)]
 pub struct Block {
     pub statements: Vec<Statement>,
-    pub trailing_expr: Option<Arc<Expression>>,
+    pub trailing_expr: Option<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct ExprStatement {
-    pub expression: Arc<Expression>,
+    pub expression: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Let {
     pub name: Token,
     pub datatype: Option<DataType>,
-    pub initializer: Option<Arc<Expression>>,
+    pub initializer: Option<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Assign {
-    pub target: Arc<Expression>,
+    pub target: Rc<Expression>,
     pub operator: Token,
-    pub value: Arc<Expression>,
+    pub value: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Proclaim {
-    pub expression: Arc<Expression>,
+    pub expression: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Raise {
     pub keyword: Token,
-    pub expression: Arc<Expression>,
+    pub expression: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct If {
-    pub condition: Arc<Expression>,
+    pub condition: Rc<Expression>,
     pub then_branch: Box<Statement>,
     pub else_branch: Option<Box<Statement>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct Case {
-    pub subject: Arc<Expression>,
+    pub subject: Rc<Expression>,
     pub arms: Vec<CaseArm>,
     pub otherwise_branch: Option<Box<Statement>>,
 }
@@ -152,21 +152,21 @@ pub struct Case {
 #[derive(PartialEq, Clone, Debug)]
 pub struct For {
     pub name: Token,
-    pub iterable: Arc<Expression>,
-    pub range_end: Option<Arc<Expression>>,
+    pub iterable: Rc<Expression>,
+    pub range_end: Option<Rc<Expression>>,
     pub body: Box<Statement>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct While {
-    pub condition: Arc<Expression>,
+    pub condition: Rc<Expression>,
     pub body: Box<Statement>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct DoWhile {
     pub body: Box<Statement>,
-    pub condition: Arc<Expression>,
+    pub condition: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -178,7 +178,7 @@ pub struct Try {
 #[derive(PartialEq, Clone, Debug)]
 pub struct Return {
     pub keyword: Token,
-    pub value: Option<Arc<Expression>>,
+    pub value: Option<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -256,7 +256,7 @@ pub struct Const {
     pub visibility: Option<Token>,
     pub name: Token,
     pub datatype: DataType,
-    pub value: Arc<Expression>,
+    pub value: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]

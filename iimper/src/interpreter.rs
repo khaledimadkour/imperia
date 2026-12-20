@@ -4,7 +4,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
 };
 
 use crate::{
@@ -13,7 +12,7 @@ use crate::{
     class::{NativeClass, NativeInstance},
     datatype::{DataType, Path as TypePath, PrimitiveDataType},
     environment::Env,
-    error::{Error, ParseError, RuntimeError, TypeError, AssignError},
+    error::{AssignError, Error, ParseError, RuntimeError, TypeError},
     expression::{self, Expression, InterpolationPart},
     function::Function,
     native::{self, Module},
@@ -41,7 +40,7 @@ pub struct Interpreter {
 
 #[derive(Debug)]
 enum PendingConst {
-    Unresolved(DataType, Arc<Expression>, Token),
+    Unresolved(Box<DataType>, Rc<Expression>, Box<Token>),
     Evaluating,
     Done,
 }
@@ -150,10 +149,10 @@ impl Interpreter {
             .join("/");
         let mut roots = self.library_roots.clone();
         for source in self.module_asts.keys() {
-            if let Some(parent) = source.parent() {
-                if !parent.as_os_str().is_empty() {
-                    roots.push(parent.to_path_buf());
-                }
+            if let Some(parent) = source.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                roots.push(parent.to_path_buf());
             }
         }
         let mut seen = HashSet::new();
@@ -246,7 +245,7 @@ impl Interpreter {
                 visibility: Some(public.clone()),
                 name: Token::new(TokenType::Identifier, constant.name.clone(), None, 0),
                 datatype: constant.datatype.clone(),
-                value: Arc::new(Expression::Literal(expression::LiteralExpr {
+                value: Rc::new(Expression::Literal(expression::LiteralExpr {
                     value: Some(constant.value.clone()),
                 })),
             }));
@@ -300,7 +299,7 @@ impl Interpreter {
                 .set(
                     &token,
                     Object::Callable(CallableObject {
-                        func: Arc::new(function.clone()),
+                        func: Rc::new(function.clone()),
                     }),
                 )
                 .ok();
@@ -352,12 +351,12 @@ impl Interpreter {
     fn execute_module(
         &mut self,
         ast: &[statement::Statement],
-        path: &PathBuf,
+        path: &Path,
     ) -> Result<Object, Error> {
         let module_env = Env::new(None);
         let saved_environment = std::mem::replace(&mut self.environment, module_env.clone());
         let saved_globals = std::mem::replace(&mut self.globals, module_env.clone());
-        let saved_consts = std::mem::replace(&mut self.pending_consts, HashMap::new());
+        let saved_consts = std::mem::take(&mut self.pending_consts);
         let saved_program = self.config.is_program;
         let saved_print = self.config.print_expressions;
         self.config.print_expressions = false;
@@ -394,7 +393,7 @@ impl Interpreter {
         &mut self,
         ast: &[statement::Statement],
         environment: &Env,
-        path: &PathBuf,
+        path: &Path,
     ) -> Object {
         let mut members: Vec<(String, Object)> = vec![];
         for statement_value in ast {
@@ -428,12 +427,11 @@ impl Interpreter {
                     .map(|alias| alias.lexeme().clone()),
                 _ => None,
             };
-            if let Some(name) = exported {
-                if let Some(value) = environment.get(&name) {
-                    if !members.iter().any(|(existing, _)| existing == &name) {
-                        members.push((name, value));
-                    }
-                }
+            if let Some(name) = exported
+                && let Some(value) = environment.get(&name)
+                && !members.iter().any(|(existing, _)| existing == &name)
+            {
+                members.push((name, value));
             }
         }
         Self::make_namespace(&path.to_string_lossy(), members)
@@ -455,13 +453,13 @@ impl Interpreter {
         Object::Instance(instance)
     }
 
-    pub fn evaluate(&mut self, expression: &Arc<Expression>) -> Result<Object, Error> {
+    pub fn evaluate(&mut self, expression: &Rc<Expression>) -> Result<Object, Error> {
         expression.accept(self)
     }
 
     pub fn evaluate_in_env(
         &mut self,
-        expression: &Arc<Expression>,
+        expression: &Rc<Expression>,
         environment: Env,
     ) -> Result<Object, Error> {
         let previous = std::mem::replace(&mut self.environment, environment);
@@ -492,19 +490,19 @@ impl Interpreter {
         for stmnt in ordered {
             match self.execute(stmnt) {
                 Ok(_) => (),
-                Err(Error::RuntimeError(e)) => {
-                    imperia.runtime_error(e);
+                Err(Error::Runtime(e)) => {
+                    imperia.runtime_error(*e);
                     self.config.is_program = false;
                     return Ok(());
                 }
-                Err(Error::TypeError(e)) => {
-                    imperia.type_error(e);
+                Err(Error::Type(e)) => {
+                    imperia.type_error(*e);
                     self.config.is_program = false;
                     return Ok(());
                 }
                 Err(Error::ReturnSignal(_)) => (),
                 Err(Error::BreakSignal) | Err(Error::ContinueSignal) => (),
-                Err(Error::ParseError(e)) => return Err(Error::ParseError(e)),
+                Err(Error::Parse(e)) => return Err(Error::Parse(e)),
             }
         }
         if self.config.is_program {
@@ -512,21 +510,21 @@ impl Interpreter {
                 match callable.func.call(self, vec![]) {
                     Ok(_) => return Ok(()),
                     Err(Error::ReturnSignal(_)) => return Ok(()),
-                    Err(Error::RuntimeError(e)) => {
-                        imperia.runtime_error(e);
+                    Err(Error::Runtime(e)) => {
+                        imperia.runtime_error(*e);
                         return Ok(());
                     }
-                    Err(Error::TypeError(e)) => {
-                        imperia.type_error(e);
+                    Err(Error::Type(e)) => {
+                        imperia.type_error(*e);
                         return Ok(());
                     }
                     Err(e) => return Err(e),
                 };
             } else {
-                return Err(Error::RuntimeError(RuntimeError::new(
-                    Token::new(TokenType::EOF, "".to_string(), None, 1),
+                return Err(Error::Runtime(Box::new(RuntimeError::new(
+                    Token::new(TokenType::Eof, "".to_string(), None, 1),
                     "Expect 'main' function in Program.",
-                )));
+                ))));
             }
         }
         Ok(())
@@ -538,9 +536,9 @@ impl Interpreter {
                 self.pending_consts.insert(
                     constant.name.lexeme().clone(),
                     PendingConst::Unresolved(
-                        constant.datatype.clone(),
+                        Box::new(constant.datatype.clone()),
                         constant.value.clone(),
-                        constant.name.clone(),
+                        Box::new(constant.name.clone()),
                     ),
                 );
             }
@@ -562,10 +560,9 @@ impl Interpreter {
             if matches!(
                 statement_value,
                 statement::Statement::Program(_) | statement::Statement::Library(_)
-            ) {
-                if emitted.insert(index) {
-                    ordered.push(statement_value.clone());
-                }
+            ) && emitted.insert(index)
+            {
+                ordered.push(statement_value.clone());
             }
         }
         for index in 0..statements.len() {
@@ -614,11 +611,11 @@ impl Interpreter {
     }
 
     fn runtime_error(token: &Token, message: impl AsRef<str>) -> Error {
-        Error::RuntimeError(RuntimeError::new(token.clone(), message.as_ref()))
+        Error::Runtime(Box::new(RuntimeError::new(token.clone(), message.as_ref())))
     }
 
     fn type_error_at(token: &Token, message: &str) -> Error {
-        Error::TypeError(TypeError::new(token.clone(), message))
+        Error::Type(Box::new(TypeError::new(token.clone(), message)))
     }
 
     fn object_type_name(object: &Object) -> String {
@@ -698,7 +695,7 @@ impl Interpreter {
     fn lookup_variable(
         &mut self,
         name: &Token,
-        expression: &Arc<Expression>,
+        expression: &Rc<Expression>,
     ) -> Result<Object, Error> {
         let distance = self.locals.get(&ExprId::new(expression)).copied();
         if let Some(d) = distance {
@@ -725,7 +722,7 @@ impl Interpreter {
     }
 
     fn print(&mut self, value: Object) {
-        println!("{}", value.to_string());
+        println!("{}", value);
     }
 
     pub fn execute_block(&mut self, block: &Block, environment: Env) -> Result<Object, Error> {
@@ -740,10 +737,10 @@ impl Interpreter {
                 }
             }
         }
-        if result.is_ok() {
-            if let Some(expr) = &block.trailing_expr {
-                result = self.evaluate(expr);
-            }
+        if result.is_ok()
+            && let Some(expr) = &block.trailing_expr
+        {
+            result = self.evaluate(expr);
         }
         self.environment = previous;
         result
@@ -753,11 +750,11 @@ impl Interpreter {
         statement.accept(self)
     }
 
-    pub fn resolve(&mut self, expr: &Arc<Expression>, depth: usize) {
+    pub fn resolve(&mut self, expr: &Rc<Expression>, depth: usize) {
         self.locals.insert(ExprId::new(expr), depth);
     }
 
-    fn resolve_target(&mut self, target: &Arc<Expression>) -> Result<Target, Error> {
+    fn resolve_target(&mut self, target: &Rc<Expression>) -> Result<Target, Error> {
         match target.as_ref() {
             Expression::Variable(var) => {
                 if let Some(depth) = self.locals.get(&ExprId::new(target)) {
@@ -801,7 +798,7 @@ impl Interpreter {
                 }
             }
             _ => Err(Self::runtime_error(
-                &Token::new(TokenType::EOF, "".to_string(), None, 1),
+                &Token::new(TokenType::Eof, "".to_string(), None, 1),
                 "Invalid assignment target.",
             )),
         }
@@ -930,7 +927,7 @@ impl Interpreter {
     fn lookup_path(&self, path: &TypePath) -> Result<Object, Error> {
         let Some(first) = path.segments.first() else {
             return Err(Self::runtime_error(
-                &Token::new(TokenType::EOF, "".to_string(), None, 1),
+                &Token::new(TokenType::Eof, "".to_string(), None, 1),
                 "Empty path.",
             ));
         };
@@ -1024,10 +1021,10 @@ impl Interpreter {
             ),
             DataType::SelfType(token) => DataType::SelfType(token.clone()),
             DataType::Named(token, path, args) => {
-                if path.segments.len() == 1 {
-                    if let Some(replacement) = parameters.get(path.segments[0].lexeme()) {
-                        return replacement.clone();
-                    }
+                if path.segments.len() == 1
+                    && let Some(replacement) = parameters.get(path.segments[0].lexeme())
+                {
+                    return replacement.clone();
                 }
                 DataType::Named(
                     token.clone(),
@@ -1702,7 +1699,7 @@ fn emit_type_declaration(
 impl expression::Visitor<Result<Object, Error>> for Interpreter {
     fn visit_comma_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::CommaExpr,
     ) -> Result<Object, Error> {
         let mut last_expression = Object::Void;
@@ -1714,7 +1711,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_cast_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::CastExpr,
     ) -> Result<Object, Error> {
         let value = self.evaluate(&expression.expression)?;
@@ -1723,7 +1720,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_ternary_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::TernaryExpr,
     ) -> Result<Object, Error> {
         let predicate = self.evaluate(&expression.predicate)?;
@@ -1736,7 +1733,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_logical_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::LogicalExpr,
     ) -> Result<Object, Error> {
         let left = self.evaluate(&expression.left)?;
@@ -1752,7 +1749,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_binary_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::BinaryExpr,
     ) -> Result<Object, Error> {
         let left = self.evaluate(&expression.left)?;
@@ -1767,7 +1764,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_unary_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::UnaryExpr,
     ) -> Result<Object, Error> {
         let right = self.evaluate(&expression.right)?;
@@ -1796,7 +1793,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_call_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::CallExpr,
     ) -> Result<Object, Error> {
         let callee = self.evaluate(&expression.callee)?;
@@ -1819,7 +1816,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
                     ));
                 }
                 match function.func.call(self, arguments) {
-                    Err(Error::ReturnSignal(value)) => Ok(value),
+                    Err(Error::ReturnSignal(value)) => Ok(*value),
                     other => other,
                 }
             }
@@ -1850,7 +1847,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_get_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::GetExpr,
     ) -> Result<Object, Error> {
         let object = self.evaluate(&expression.object)?;
@@ -1859,7 +1856,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_index_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::IndexExpr,
     ) -> Result<Object, Error> {
         let container = self.evaluate(&expression.object)?;
@@ -1875,7 +1872,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_slice_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::SliceExpr,
     ) -> Result<Object, Error> {
         let container = self.evaluate(&expression.object)?;
@@ -1934,7 +1931,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_grouping_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::GroupingExpr,
     ) -> Result<Object, Error> {
         self.evaluate(&expression.expression)
@@ -1942,18 +1939,15 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_literal_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::LiteralExpr,
     ) -> Result<Object, Error> {
-        expression
-            .value
-            .clone()
-            .ok_or(Error::ParseError(ParseError {}))
+        expression.value.clone().ok_or(Error::Parse(ParseError {}))
     }
 
     fn visit_array_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::ArrayExpr,
     ) -> Result<Object, Error> {
         let mut elements = vec![];
@@ -1965,7 +1959,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_tuple_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::TupleExpr,
     ) -> Result<Object, Error> {
         let mut elements = vec![];
@@ -1977,7 +1971,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_interpolated_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::InterpolatedExpr,
     ) -> Result<Object, Error> {
         let mut result = String::new();
@@ -1995,7 +1989,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_structinit_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::StructInitExpr,
     ) -> Result<Object, Error> {
         let mut seen = HashSet::new();
@@ -2039,7 +2033,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_lambda_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::LambdaExpr,
     ) -> Result<Object, Error> {
         let func = statement::Function {
@@ -2052,7 +2046,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
             body: expression.body.clone(),
         };
         Ok(Object::Callable(CallableObject {
-            func: Arc::new(Function {
+            func: Rc::new(Function {
                 declaration: func,
                 closure: self.environment.clone(),
                 is_initializer: false,
@@ -2062,7 +2056,7 @@ impl expression::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_variable_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &expression::VariableExpr,
     ) -> Result<Object, Error> {
         self.lookup_variable(&expression.name, original)
@@ -2142,11 +2136,11 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
             Object::String(text) => text.clone(),
             other => other.to_string(),
         };
-        Err(Error::RuntimeError(RuntimeError::raise(
+        Err(Error::Runtime(Box::new(RuntimeError::raise(
             statement.keyword.clone(),
             &message,
             value,
-        )))
+        ))))
     }
 
     fn visit_if_statement(&mut self, statement: &statement::If) -> Result<Object, Error> {
@@ -2233,7 +2227,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
         } else {
             Object::Void
         };
-        Err(Error::ReturnSignal(value))
+        Err(Error::ReturnSignal(Box::new(value)))
     }
 
     fn visit_break_statement(&mut self, _keyword: &Token) -> Result<Object, Error> {
@@ -2288,7 +2282,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
         statement: &statement::Function,
     ) -> Result<Object, Error> {
         let function = Object::Callable(CallableObject {
-            func: Arc::new(Function {
+            func: Rc::new(Function {
                 declaration: statement.clone(),
                 closure: self.environment.clone(),
                 is_initializer: false,
@@ -2318,7 +2312,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
         self.environment.define(
             statement.name.lexeme().clone(),
             Object::Callable(CallableObject {
-                func: Arc::new(Function {
+                func: Rc::new(Function {
                     declaration: func,
                     closure: self.environment.clone(),
                     is_initializer: false,
@@ -2344,7 +2338,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
                     "Expect class or trait in supertype.",
                 ));
             };
-            supertypes.push(Box::new(class.clone()));
+            supertypes.push(class.clone());
         }
 
         let mut methods: HashMap<String, Function> = HashMap::new();
@@ -2373,7 +2367,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
         self.environment.define(
             statement.name.lexeme().clone(),
             Object::Callable(CallableObject {
-                func: Arc::new(class),
+                func: Rc::new(class),
             }),
         );
         Ok(Object::Void)
@@ -2395,7 +2389,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
                     "Expect trait in supertype.",
                 ));
             };
-            supertypes.push(Box::new(class.clone()));
+            supertypes.push(class.clone());
         }
 
         let mut methods: HashMap<String, Function> = HashMap::new();
@@ -2419,7 +2413,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
         self.environment.define(
             statement.name.lexeme().clone(),
             Object::Callable(CallableObject {
-                func: Arc::new(trait_class),
+                func: Rc::new(trait_class),
             }),
         );
         Ok(Object::Void)
@@ -2440,7 +2434,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
         self.environment.define(
             statement.name.lexeme().clone(),
             Object::Callable(CallableObject {
-                func: Arc::new(structure),
+                func: Rc::new(structure),
             }),
         );
         Ok(Object::Void)
@@ -2515,7 +2509,7 @@ impl Interpreter {
             .unwrap_or(catch_type)
             .to_string();
         match error {
-            Error::RuntimeError(runtime) => match &runtime.payload {
+            Error::Runtime(runtime) => match &runtime.payload {
                 Some(Object::String(_)) => matches!(key.as_str(), "Str" | "RuntimeError" | "Error"),
                 Some(Object::Instance(instance)) => {
                     key == "Error" || instance.class.matches_name(&key)
@@ -2524,15 +2518,15 @@ impl Interpreter {
                 Some(other) => key == "Error" || key == Self::object_type_name(other),
                 None => matches!(key.as_str(), "RuntimeError" | "Error" | "Str"),
             },
-            Error::TypeError(_) => matches!(key.as_str(), "TypeError" | "Error"),
+            Error::Type(_) => matches!(key.as_str(), "TypeError" | "Error"),
             _ => false,
         }
     }
 
     fn execute_catch(&mut self, catch: &CatchClause, error: &Error) -> Result<Object, Error> {
         let (message, payload) = match error {
-            Error::RuntimeError(runtime) => (runtime.message.clone(), runtime.payload.clone()),
-            Error::TypeError(type_error) => (type_error.message.clone(), None),
+            Error::Runtime(runtime) => (runtime.message.clone(), runtime.payload.clone()),
+            Error::Type(type_error) => (type_error.message.clone(), None),
             other => (other.to_string(), None),
         };
         let bound = match payload {
@@ -2558,17 +2552,17 @@ mod tests;
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Debug)]
-pub struct ExprId(Arc<Expression>);
+pub struct ExprId(Rc<Expression>);
 
 impl ExprId {
-    pub fn new(expr: &Arc<Expression>) -> Self {
-        ExprId(Arc::clone(expr))
+    pub fn new(expr: &Rc<Expression>) -> Self {
+        ExprId(Rc::clone(expr))
     }
 }
 
 impl PartialEq for ExprId {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -2576,6 +2570,6 @@ impl Eq for ExprId {}
 
 impl Hash for ExprId {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        (Arc::as_ptr(&self.0) as usize).hash(state);
+        (Rc::as_ptr(&self.0) as usize).hash(state);
     }
 }

@@ -4,7 +4,6 @@ use std::{
     collections::HashMap,
     fmt::{Debug, Display},
     rc::Rc,
-    sync::Arc,
 };
 
 use crate::{
@@ -19,7 +18,7 @@ pub struct NativeClass {
     pub name: String,
     pub fields: Vec<String>,
     pub methods: HashMap<String, Function>,
-    pub supertypes: Vec<Box<NativeClass>>,
+    pub supertypes: Vec<NativeClass>,
 }
 
 impl NativeClass {
@@ -130,22 +129,22 @@ impl NativeInstance {
         if let Some(method) = self.class.find_method(name.lexeme()) {
             let bound = method.bind(self.clone());
             return Ok(Object::Callable(crate::callable::CallableObject {
-                func: Arc::new(bound),
+                func: Rc::new(bound),
             }));
         }
-        Err(Error::RuntimeError(RuntimeError::new(
+        Err(Error::Runtime(Box::new(RuntimeError::new(
             name.clone(),
             &format!("Undefined property '{}'.", name.lexeme()),
-        )))
+        ))))
     }
 
     pub fn set(&self, name: &Token, value: Object) -> Result<(), Error> {
         let mut fields = self.fields.borrow_mut();
         if !fields.contains_key(name.lexeme()) && !self.class.has_field(name.lexeme()) {
-            return Err(Error::RuntimeError(RuntimeError::new(
+            return Err(Error::Runtime(Box::new(RuntimeError::new(
                 name.clone(),
                 &format!("Undefined property '{}'.", name.lexeme()),
-            )));
+            ))));
         }
         fields.insert(name.lexeme().clone(), value);
         Ok(())

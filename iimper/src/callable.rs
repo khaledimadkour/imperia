@@ -1,15 +1,11 @@
 use std::{
     any::Any,
-    hash::{Hash, Hasher},
     fmt::{Debug, Display},
-    sync::Arc
+    hash::{Hash, Hasher},
+    rc::Rc,
 };
 
-use crate::{
-    error::Error,
-    interpreter::Interpreter,
-    token::Object
-};
+use crate::{error::Error, interpreter::Interpreter, token::Object};
 
 pub trait Callable: Debug + Display + Any {
     fn arity(&self) -> usize;
@@ -19,7 +15,7 @@ pub trait Callable: Debug + Display + Any {
 
 #[derive(Clone)]
 pub struct CallableObject {
-    pub func: Arc<dyn Callable>,
+    pub func: Rc<dyn Callable>,
 }
 
 impl Debug for CallableObject {
@@ -38,6 +34,6 @@ impl Eq for CallableObject {}
 
 impl Hash for CallableObject {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.func).hash(state);
+        Rc::as_ptr(&self.func).hash(state);
     }
 }

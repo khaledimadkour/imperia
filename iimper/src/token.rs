@@ -1,15 +1,6 @@
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    rc::Rc,
-    sync::Arc
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
-use crate::{
-    callable::CallableObject,
-    class::NativeInstance,
-    token_type::TokenType
-};
+use crate::{callable::CallableObject, class::NativeInstance, token_type::TokenType};
 
 /// A Token is the set of lexical tokens that are in the Imperia programming language
 #[derive(Debug, Clone)]

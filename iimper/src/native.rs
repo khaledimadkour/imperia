@@ -3,7 +3,7 @@ use std::{
     any::Any,
     collections::HashMap,
     fmt::{Debug, Display},
-    sync::Arc,
+    rc::Rc,
 };
 
 use crate::{
@@ -352,7 +352,7 @@ impl_native_fn!(A, B, C, D);
 impl_native_fn!(A, B, C, D, E);
 impl_native_fn!(A, B, C, D, E, G);
 
-type Callback = Arc<dyn Fn(&mut Interpreter, Vec<Object>) -> Result<Object, String>>;
+type Callback = Rc<dyn Fn(&mut Interpreter, Vec<Object>) -> Result<Object, String>>;
 
 #[derive(Clone)]
 pub struct NativeFunction {
@@ -375,17 +375,17 @@ impl Callable for NativeFunction {
 
     fn call(&self, interpreter: &mut Interpreter, arguments: Vec<Object>) -> Result<Object, Error> {
         if arguments.len() != self.params.len() {
-            return Err(Error::RuntimeError(RuntimeError::new(
+            return Err(Error::Runtime(Box::new(RuntimeError::new(
                 self.token(),
                 &format!(
                     "Expected {} argument(s) but got {}.",
                     self.params.len(),
                     arguments.len()
                 ),
-            )));
+            ))));
         }
         (self.callback)(interpreter, arguments)
-            .map_err(|message| Error::RuntimeError(RuntimeError::new(self.token(), &message)))
+            .map_err(|message| Error::Runtime(Box::new(RuntimeError::new(self.token(), &message))))
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -472,7 +472,7 @@ impl Module {
             name: name.to_string(),
             params: F::param_types(),
             ret: F::return_type(),
-            callback: Arc::new(move |interpreter, arguments| {
+            callback: Rc::new(move |interpreter, arguments| {
                 function.invoke(interpreter, arguments)
             }),
         });

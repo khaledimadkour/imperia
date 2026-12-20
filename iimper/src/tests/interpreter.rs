@@ -3,19 +3,20 @@ use crate::{
     expression::{BinaryExpr, LiteralExpr, LogicalExpr, UnaryExpr, VariableExpr},
     statement::{Assign, Block, Let},
 };
+use std::rc::Rc;
 
 fn token(token_type: TokenType, lexeme: &str) -> Token {
     Token::new(token_type, lexeme.to_string(), None, 1)
 }
 
-fn literal(value: Object) -> Arc<Expression> {
-    Arc::new(Expression::Literal(LiteralExpr { value: Some(value) }))
+fn literal(value: Object) -> Rc<Expression> {
+    Rc::new(Expression::Literal(LiteralExpr { value: Some(value) }))
 }
 
 #[test]
 fn evaluates_integer_arithmetic() {
     let mut interpreter = Interpreter::new(false);
-    let expression = Arc::new(Expression::Binary(BinaryExpr {
+    let expression = Rc::new(Expression::Binary(BinaryExpr {
         left: literal(Object::Integer(2)),
         operator: token(TokenType::Star, "*"),
         right: literal(Object::Integer(3)),
@@ -30,11 +31,11 @@ fn evaluates_integer_arithmetic() {
 #[test]
 fn evaluates_unary_minus_and_bang() {
     let mut interpreter = Interpreter::new(false);
-    let minus = Arc::new(Expression::Unary(UnaryExpr {
+    let minus = Rc::new(Expression::Unary(UnaryExpr {
         operator: token(TokenType::Minus, "-"),
         right: literal(Object::Integer(7)),
     }));
-    let bang = Arc::new(Expression::Unary(UnaryExpr {
+    let bang = Rc::new(Expression::Unary(UnaryExpr {
         operator: token(TokenType::Bang, "!"),
         right: literal(Object::Boolean(true)),
     }));
@@ -46,10 +47,10 @@ fn evaluates_unary_minus_and_bang() {
 #[test]
 fn logical_or_short_circuits() {
     let mut interpreter = Interpreter::new(false);
-    let expression = Arc::new(Expression::Logical(LogicalExpr {
+    let expression = Rc::new(Expression::Logical(LogicalExpr {
         left: literal(Object::Boolean(true)),
         operator: token(TokenType::Or, "Or"),
-        right: Arc::new(Expression::Variable(VariableExpr {
+        right: Rc::new(Expression::Variable(VariableExpr {
             name: token(TokenType::Identifier, "missing"),
         })),
     }));
@@ -72,7 +73,7 @@ fn let_assignment_and_compound_assignment_update_globals() {
     assert_eq!(interpreter.execute(declaration).unwrap(), Object::Void);
 
     let assignment = statement::Statement::Assign(Assign {
-        target: Arc::new(Expression::Variable(VariableExpr {
+        target: Rc::new(Expression::Variable(VariableExpr {
             name: token(TokenType::Identifier, "total"),
         })),
         operator: token(TokenType::PlusEqual, "+="),

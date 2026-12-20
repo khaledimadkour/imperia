@@ -1,4 +1,4 @@
-use std::{sync::Arc, vec};
+use std::{rc::Rc, vec};
 
 use crate::{
     Imperia,
@@ -21,6 +21,8 @@ use crate::{
     token::Token,
     token_type::TokenType,
 };
+
+type FunctionHead = (Token, Vec<GenericParam>, Vec<Param>, Option<DataType>);
 
 pub struct Parser {
     tokens: Vec<Token>,
@@ -47,7 +49,7 @@ impl Parser {
     }
 
     fn script_declaration(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        return match self.peek().token_type() {
+        match self.peek().token_type() {
             TokenType::Program => {
                 self.consume(imperia, TokenType::Program, "Expect Program keyword.")?;
                 let id =
@@ -75,7 +77,7 @@ impl Parser {
                 self.previous(),
                 "Expect script declaration.",
             )),
-        };
+        }
     }
 
     fn error(imperia: &mut Imperia, token: Token, message: &str) -> ParseError {
@@ -84,7 +86,7 @@ impl Parser {
     }
 
     fn expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        return self.comma_expression(imperia);
+        self.comma_expression(imperia)
     }
 
     fn statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
@@ -132,7 +134,7 @@ impl Parser {
         if self.starts_global() {
             return self.globals(imperia);
         }
-        let expression = Arc::new(self.expression(imperia)?);
+        let expression = Rc::new(self.expression(imperia)?);
         if self.check_many(vec![
             TokenType::Equal,
             TokenType::PlusEqual,
@@ -457,7 +459,7 @@ impl Parser {
                     TokenType::Equal,
                     "Expect '=' before Constant initialization.",
                 )?;
-                let value = Arc::new(self.ternary_expression(imperia)?);
+                let value = Rc::new(self.ternary_expression(imperia)?);
                 self.consume(
                     imperia,
                     TokenType::Semicolon,
@@ -484,7 +486,7 @@ impl Parser {
             TokenType::Identifier,
             "Expect identifier after Variant declaration.",
         )?;
-        return Ok(match self.peek().token_type() {
+        Ok(match self.peek().token_type() {
             TokenType::Colon => {
                 self.consume(imperia, TokenType::Colon, "Expect ':' before datatype.")?;
                 let datatype = self.datatype(imperia)?;
@@ -520,7 +522,7 @@ impl Parser {
                 name,
                 fields: vec![],
             },
-        });
+        })
     }
 
     fn field_declaration(&mut self, imperia: &mut Imperia) -> Result<Vec<Field>, ParseError> {
@@ -622,10 +624,7 @@ impl Parser {
         }))
     }
 
-    fn parse_function_head(
-        &mut self,
-        imperia: &mut Imperia,
-    ) -> Result<(Token, Vec<GenericParam>, Vec<Param>, Option<DataType>), ParseError> {
+    fn parse_function_head(&mut self, imperia: &mut Imperia) -> Result<FunctionHead, ParseError> {
         self.consume(
             imperia,
             TokenType::Func,
@@ -759,7 +758,7 @@ impl Parser {
 
     fn expression_statement(
         &mut self,
-        expression: Arc<Expression>,
+        expression: Rc<Expression>,
         imperia: &mut Imperia,
     ) -> Result<Statement, ParseError> {
         self.consume(
@@ -772,7 +771,7 @@ impl Parser {
 
     fn assignment_statement(
         &mut self,
-        expression: Arc<Expression>,
+        expression: Rc<Expression>,
         imperia: &mut Imperia,
     ) -> Result<Statement, ParseError> {
         let operator = if self.match_next(vec![
@@ -797,7 +796,7 @@ impl Parser {
                 "Expect assignment operator.",
             ));
         };
-        let value = Arc::new(self.ternary_expression(imperia)?);
+        let value = Rc::new(self.ternary_expression(imperia)?);
         self.consume(
             imperia,
             TokenType::Semicolon,
@@ -820,7 +819,7 @@ impl Parser {
             if self.can_start_expression() {
                 if let Ok(expr) = self.expression(imperia) {
                     if self.check(TokenType::RightBrace) {
-                        trailing_expr = Some(Arc::new(expr));
+                        trailing_expr = Some(Rc::new(expr));
                         break;
                     } else {
                         self.current = previous_current;
@@ -864,7 +863,7 @@ impl Parser {
                 }));
             }
         }
-        let initializer = Arc::new(self.assignment(imperia)?);
+        let initializer = Rc::new(self.assignment(imperia)?);
         self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
         Ok(Statement::Let(Let {
             name: identifier,
@@ -898,7 +897,7 @@ impl Parser {
     }
 
     fn proclaim_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let value = Arc::new(self.expression(imperia)?);
+        let value = Rc::new(self.expression(imperia)?);
         self.consume(imperia, TokenType::Semicolon, "Expect ';' after value.")?;
         Ok(Statement::Proclaim(Proclaim { expression: value }))
     }
@@ -909,7 +908,7 @@ impl Parser {
             TokenType::LeftParen,
             "Expect '(' before If condition.",
         )?;
-        let predicate = Arc::new(self.expression(imperia)?);
+        let predicate = Rc::new(self.expression(imperia)?);
         self.consume(
             imperia,
             TokenType::RightParen,
@@ -943,7 +942,7 @@ impl Parser {
             TokenType::LeftParen,
             "Expect '(' before Case condition.",
         )?;
-        let expression = Arc::new(self.expression(imperia)?);
+        let expression = Rc::new(self.expression(imperia)?);
         self.consume(
             imperia,
             TokenType::RightParen,
@@ -1113,7 +1112,7 @@ impl Parser {
             | TokenType::True
             | TokenType::False
             | TokenType::LeftBracket => Ok(Pattern::Literal(LiteralPattern {
-                value: Arc::new(self.ternary_expression(imperia)?),
+                value: Rc::new(self.ternary_expression(imperia)?),
             })),
             _ => Err(Self::error(imperia, self.peek(), "Expect pattern.")),
         }
@@ -1136,9 +1135,9 @@ impl Parser {
                 None
             };
         self.allow_struct = previous_allow_struct;
-        let iterable = Arc::new(iterable_result?);
+        let iterable = Rc::new(iterable_result?);
         let range_end = match range_end_result {
-            Some(result) => Some(Arc::new(result?)),
+            Some(result) => Some(Rc::new(result?)),
             None => None,
         };
         let body = self.block_statement(imperia)?;
@@ -1156,7 +1155,7 @@ impl Parser {
             TokenType::LeftParen,
             "Expect '(' before While condition.",
         )?;
-        let predicate = Arc::new(self.expression(imperia)?);
+        let predicate = Rc::new(self.expression(imperia)?);
         self.consume(
             imperia,
             TokenType::RightParen,
@@ -1181,7 +1180,7 @@ impl Parser {
             TokenType::LeftParen,
             "Expect '(' before While condition.",
         )?;
-        let predicate = Arc::new(self.expression(imperia)?);
+        let predicate = Rc::new(self.expression(imperia)?);
         self.consume(
             imperia,
             TokenType::RightParen,
@@ -1235,7 +1234,7 @@ impl Parser {
         let keyword = self.advance();
         let mut return_value = None;
         if !self.check(TokenType::Semicolon) {
-            return_value = Some(Arc::new(self.expression(imperia)?))
+            return_value = Some(Rc::new(self.expression(imperia)?))
         }
         self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
         Ok(Statement::Return(Return {
@@ -1264,7 +1263,7 @@ impl Parser {
 
     fn raise_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
         let keyword = self.consume(imperia, TokenType::Raise, "Expect Raise keyword.")?;
-        let raise_error = Arc::new(self.expression(imperia)?);
+        let raise_error = Rc::new(self.expression(imperia)?);
         self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
         Ok(Statement::Raise(Raise {
             keyword,
@@ -1275,9 +1274,9 @@ impl Parser {
     fn comma_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.cast_expression(imperia)?;
         while self.match_next(vec![TokenType::Comma]) {
-            let right = Arc::new(self.cast_expression(imperia)?);
+            let right = Rc::new(self.cast_expression(imperia)?);
             expression = Expression::Comma(CommaExpr {
-                expressions: vec![Arc::new(expression), right],
+                expressions: vec![Rc::new(expression), right],
             });
         }
         Ok(expression)
@@ -1289,7 +1288,7 @@ impl Parser {
             let as_operator = self.previous();
             let datatype = self.datatype(imperia)?;
             expression = Expression::Cast(CastExpr {
-                expression: Arc::new(expression),
+                expression: Rc::new(expression),
                 as_operator,
                 datatype,
             })
@@ -1435,11 +1434,11 @@ impl Parser {
             )?;
             let false_expr = self.ternary_expression(imperia)?;
             return Ok(Expression::Ternary(TernaryExpr {
-                predicate: Arc::new(expression),
+                predicate: Rc::new(expression),
                 conditional_operator,
-                true_expr: Arc::new(true_expr),
+                true_expr: Rc::new(true_expr),
                 else_operator,
-                false_expr: Arc::new(false_expr),
+                false_expr: Rc::new(false_expr),
             }));
         }
 
@@ -1452,9 +1451,9 @@ impl Parser {
             let operator = self.previous();
             let right = self.and_expression(imperia)?;
             expression = Expression::Logical(LogicalExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
         Ok(expression)
@@ -1466,9 +1465,9 @@ impl Parser {
             let operator = self.previous();
             let right = self.bitor_expression(imperia)?;
             expression = Expression::Logical(LogicalExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
         Ok(expression)
@@ -1480,9 +1479,9 @@ impl Parser {
             let operator = self.previous();
             let right = self.bitxor_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
         Ok(expression)
@@ -1494,9 +1493,9 @@ impl Parser {
             let operator = self.previous();
             let right = self.bitand_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
         Ok(expression)
@@ -1508,9 +1507,9 @@ impl Parser {
             let operator = self.previous();
             let right = self.equality_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
         Ok(expression)
@@ -1524,9 +1523,9 @@ impl Parser {
             let right = self.comparison_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
 
@@ -1546,9 +1545,9 @@ impl Parser {
             let right = self.shift_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
 
@@ -1563,9 +1562,9 @@ impl Parser {
             let right = self.additive_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
 
@@ -1580,9 +1579,9 @@ impl Parser {
             let right = self.multiplicative_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
 
@@ -1600,9 +1599,9 @@ impl Parser {
             let right = self.exponent_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             })
         }
 
@@ -1615,9 +1614,9 @@ impl Parser {
             let operator = self.previous();
             let right = self.exponent_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
-                left: Arc::new(expression),
+                left: Rc::new(expression),
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             });
         }
 
@@ -1630,7 +1629,7 @@ impl Parser {
             let right = self.unary_expression(imperia)?;
             return Ok(Expression::Unary(UnaryExpr {
                 operator,
-                right: Arc::new(right),
+                right: Rc::new(right),
             }));
         }
 
@@ -1650,7 +1649,7 @@ impl Parser {
                     )?;
                     let member = self.previous();
                     expression = Expression::Get(GetExpr {
-                        object: Arc::new(expression),
+                        object: Rc::new(expression),
                         name: member,
                     });
                 }
@@ -1662,14 +1661,14 @@ impl Parser {
                     )?;
                     let mut arguments = vec![];
                     if !self.check(TokenType::RightParen) {
-                        arguments.push(Arc::new(self.ternary_expression(imperia)?));
+                        arguments.push(Rc::new(self.ternary_expression(imperia)?));
                     }
                     while !self.match_next(vec![TokenType::RightParen]) {
                         self.consume(imperia, TokenType::Comma, "Expect ',' between arguments.")?;
-                        arguments.push(Arc::new(self.ternary_expression(imperia)?));
+                        arguments.push(Rc::new(self.ternary_expression(imperia)?));
                     }
                     expression = Expression::Call(CallExpr {
-                        callee: Arc::new(expression),
+                        callee: Rc::new(expression),
                         paren,
                         arguments,
                     });
@@ -1683,7 +1682,7 @@ impl Parser {
                     if self.match_next(vec![TokenType::DotDot]) {
                         if self.match_next(vec![TokenType::RightBracket]) {
                             expression = Expression::Slice(SliceExpr {
-                                object: Arc::new(expression),
+                                object: Rc::new(expression),
                                 bracket,
                                 start: None,
                                 end: None,
@@ -1696,19 +1695,19 @@ impl Parser {
                                 "Expect ']' after slice.",
                             )?;
                             expression = Expression::Slice(SliceExpr {
-                                object: Arc::new(expression),
+                                object: Rc::new(expression),
                                 bracket,
                                 start: None,
-                                end: Some(Arc::new(end)),
+                                end: Some(Rc::new(end)),
                             });
                         }
                     } else {
                         let start = self.expression(imperia)?;
                         if self.match_next(vec![TokenType::RightBracket]) {
                             expression = Expression::Index(IndexExpr {
-                                object: Arc::new(expression),
+                                object: Rc::new(expression),
                                 bracket,
-                                index: Arc::new(start),
+                                index: Rc::new(start),
                             });
                         } else {
                             self.consume(
@@ -1718,9 +1717,9 @@ impl Parser {
                             )?;
                             if self.match_next(vec![TokenType::RightBracket]) {
                                 expression = Expression::Slice(SliceExpr {
-                                    object: Arc::new(expression),
+                                    object: Rc::new(expression),
                                     bracket,
-                                    start: Some(Arc::new(start)),
+                                    start: Some(Rc::new(start)),
                                     end: None,
                                 });
                             } else {
@@ -1731,10 +1730,10 @@ impl Parser {
                                     "Expect ']' after slice.",
                                 )?;
                                 expression = Expression::Slice(SliceExpr {
-                                    object: Arc::new(expression),
+                                    object: Rc::new(expression),
                                     bracket,
-                                    start: Some(Arc::new(start)),
-                                    end: Some(Arc::new(end)),
+                                    start: Some(Rc::new(start)),
+                                    end: Some(Rc::new(end)),
                                 });
                             }
                         }
@@ -1780,7 +1779,7 @@ impl Parser {
                         let field_name =
                             self.consume(imperia, TokenType::Identifier, "Expect field name.")?;
                         let value = if self.match_next(vec![TokenType::Colon]) {
-                            Some(Arc::new(self.ternary_expression(imperia)?))
+                            Some(Rc::new(self.ternary_expression(imperia)?))
                         } else {
                             None
                         };
@@ -1810,24 +1809,22 @@ impl Parser {
         }
 
         if self.match_next(vec![TokenType::LeftParen]) {
-            let expression = Arc::new(self.ternary_expression(imperia)?);
+            let expression = Rc::new(self.ternary_expression(imperia)?);
             if self.check(TokenType::RightParen) {
                 self.consume(
                     imperia,
                     TokenType::RightParen,
                     "Expect ')' after expression.",
                 )?;
-                return Ok(Expression::Grouping(GroupingExpr {
-                    expression: expression,
-                }));
+                return Ok(Expression::Grouping(GroupingExpr { expression }));
             }
             let mut tuple_items = vec![expression];
             self.consume(imperia, TokenType::Comma, "Expect ',' for Tuple literal.")?;
             if !self.check(TokenType::RightParen) {
-                tuple_items.push(Arc::new(self.ternary_expression(imperia)?));
+                tuple_items.push(Rc::new(self.ternary_expression(imperia)?));
                 while !self.check(TokenType::RightParen) {
                     self.consume(imperia, TokenType::Comma, "Expect ',' for Tuple literal.")?;
-                    tuple_items.push(Arc::new(self.ternary_expression(imperia)?));
+                    tuple_items.push(Rc::new(self.ternary_expression(imperia)?));
                 }
             }
             self.consume(
@@ -1843,11 +1840,11 @@ impl Parser {
         if self.match_next(vec![TokenType::LeftBracket]) {
             let mut array_items = vec![];
             if !self.check(TokenType::RightBracket) {
-                array_items.push(Arc::new(self.ternary_expression(imperia)?));
+                array_items.push(Rc::new(self.ternary_expression(imperia)?));
             }
             while !self.check(TokenType::RightBracket) {
                 self.consume(imperia, TokenType::Comma, "Expect ',' between Array items.")?;
-                array_items.push(Arc::new(self.ternary_expression(imperia)?));
+                array_items.push(Rc::new(self.ternary_expression(imperia)?));
             }
             self.consume(
                 imperia,
@@ -1904,7 +1901,7 @@ impl Parser {
                         parts.push(InterpolationPart::Text(text));
                     }
                 } else if self.match_next(vec![TokenType::InterpolationStart]) {
-                    let expr = Arc::new(self.expression(imperia)?);
+                    let expr = Rc::new(self.expression(imperia)?);
                     self.consume(
                         imperia,
                         TokenType::InterpolationEnd,
@@ -1968,7 +1965,7 @@ impl Parser {
                 self.block_statement(imperia)?
             } else {
                 Statement::Expr(ExprStatement {
-                    expression: Arc::new(self.ternary_expression(imperia)?),
+                    expression: Rc::new(self.ternary_expression(imperia)?),
                 })
             };
 
@@ -2040,7 +2037,7 @@ impl Parser {
     }
 
     fn is_at_end(&self) -> bool {
-        self.peek().token_type() == TokenType::EOF
+        self.peek().token_type() == TokenType::Eof
     }
 
     fn peek(&self) -> Token {
@@ -2049,10 +2046,10 @@ impl Parser {
 
     fn previous(&self) -> Token {
         if self.current == 0 && self.tokens.is_empty() {
-            return Token::new(TokenType::EOF, "".to_string(), None, 1);
+            return Token::new(TokenType::Eof, "".to_string(), None, 1);
         }
         if self.current == 0 {
-            return self.tokens.get(0).unwrap().clone();
+            return self.tokens.first().unwrap().clone();
         }
         self.tokens.get(self.current - 1).unwrap().clone()
     }

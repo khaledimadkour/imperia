@@ -4,10 +4,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::{
-    error::AssignError,
-    token::Object
-};
+use crate::{error::AssignError, token::Object};
 
 #[derive(Clone, Debug)]
 pub struct Env(Rc<RefCell<Environment>>);

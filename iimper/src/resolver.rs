@@ -3,7 +3,6 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
 };
 
 use crate::{
@@ -165,6 +164,17 @@ struct ReturnContext {
     expected: Ty,
     flexible: bool,
     inferred: Vec<Ty>,
+}
+
+struct CallableBodyContext<'a> {
+    params: &'a [Param],
+    generics: &'a [GenericParam],
+    return_type: Option<&'a DataType>,
+    body: &'a Statement,
+    function_type: FunctionType,
+    purity: Purity,
+    flexible: bool,
+    token: &'a Token,
 }
 
 pub struct Resolver<'a> {
@@ -801,11 +811,13 @@ impl<'a> Resolver<'a> {
         if expected == actual {
             return true;
         }
-        match (expected, actual) {
-            (Ty::Int, Ty::Int64) | (Ty::Int64, Ty::Int) => true,
-            (Ty::Float, Ty::Float64) | (Ty::Float64, Ty::Float) => true,
-            _ => false,
-        }
+        matches!(
+            (expected, actual),
+            (Ty::Int, Ty::Int64)
+                | (Ty::Int64, Ty::Int)
+                | (Ty::Float, Ty::Float64)
+                | (Ty::Float64, Ty::Float)
+        )
     }
 
     fn resolve_datatype_value(
@@ -853,10 +865,10 @@ impl<'a> Resolver<'a> {
             DataType::SelfType(_) => self.current_self_ty.clone().unwrap_or(Ty::Unknown),
             DataType::Named(_, path, args) => {
                 let key = Self::path_key(path);
-                if path.segments.len() == 1 {
-                    if let Some(ty) = generics.get(&key) {
-                        return ty.clone();
-                    }
+                if path.segments.len() == 1
+                    && let Some(ty) = generics.get(&key)
+                {
+                    return ty.clone();
                 }
                 let resolved_args: Vec<Ty> = args
                     .iter()
@@ -1030,7 +1042,7 @@ impl<'a> Resolver<'a> {
                     && name.as_bytes().get(key.len()) == Some(&b'.')
                 {
                     let rest = name[key.len() + 1..].to_string();
-                    if best.as_ref().map_or(true, |(len, _, _)| key.len() > *len) {
+                    if best.as_ref().is_none_or(|(len, _, _)| key.len() > *len) {
                         best = Some((key.len(), source.clone(), rest));
                     }
                 }
@@ -1102,10 +1114,10 @@ impl<'a> Resolver<'a> {
             },
             DataType::Named(token, path, args) => {
                 let key = Self::path_key(path);
-                if path.segments.len() == 1 {
-                    if let Some(ty) = generics.get(&key) {
-                        return ty.clone();
-                    }
+                if path.segments.len() == 1
+                    && let Some(ty) = generics.get(&key)
+                {
+                    return ty.clone();
                 }
                 if let Some(alias) = self.aliases.get(&key).cloned() {
                     if alias_stack.contains(&key) {
@@ -1322,12 +1334,10 @@ impl<'a> Resolver<'a> {
             for supertype in info.supertypes.clone() {
                 if let Some((parent, parent_args)) =
                     self.convert_supertype(type_name, &args, &supertype)
-                {
-                    if let Some(found) =
+                    && let Some(found) =
                         self.find_field_decl(&parent, &parent_args, field_name, visited)
-                    {
-                        return Some(found);
-                    }
+                {
+                    return Some(found);
                 }
             }
         }
@@ -1358,12 +1368,10 @@ impl<'a> Resolver<'a> {
             for supertype in info.supertypes.clone() {
                 if let Some((parent, parent_args)) =
                     self.convert_supertype(type_name, &args, &supertype)
-                {
-                    if let Some(found) =
+                    && let Some(found) =
                         self.find_method_decl(&parent, &parent_args, method_name, visited)
-                    {
-                        return Some(found);
-                    }
+                {
+                    return Some(found);
                 }
             }
         }
@@ -1409,19 +1417,18 @@ impl<'a> Resolver<'a> {
         declaring: &str,
         visibility: &Option<Token>,
     ) {
-        if let Some(vis) = visibility {
-            if vis.token_type() == TokenType::Private
-                && self.current_class_name.as_deref() != Some(declaring)
-            {
-                self.error(
-                    token,
-                    format!(
-                        "Cannot access private member '{}' of '{}'.",
-                        token.lexeme(),
-                        declaring
-                    ),
-                );
-            }
+        if let Some(vis) = visibility
+            && vis.token_type() == TokenType::Private
+            && self.current_class_name.as_deref() != Some(declaring)
+        {
+            self.error(
+                token,
+                format!(
+                    "Cannot access private member '{}' of '{}'.",
+                    token.lexeme(),
+                    declaring
+                ),
+            );
         }
     }
 
@@ -1760,11 +1767,11 @@ impl<'a> Resolver<'a> {
                 }
             }
             Ty::Named(pattern_name, pattern_args) => {
-                if let Ty::Named(actual_name, actual_args) = actual {
-                    if pattern_name == actual_name {
-                        for (p, a) in pattern_args.iter().zip(actual_args.iter()) {
-                            Self::infer_from(p, a, allowed, map);
-                        }
+                if let Ty::Named(actual_name, actual_args) = actual
+                    && pattern_name == actual_name
+                {
+                    for (p, a) in pattern_args.iter().zip(actual_args.iter()) {
+                        Self::infer_from(p, a, allowed, map);
                     }
                 }
             }
@@ -1775,7 +1782,7 @@ impl<'a> Resolver<'a> {
     fn check_func_call(
         &mut self,
         func: &FuncTy,
-        arguments: &[Arc<Expression>],
+        arguments: &[Rc<Expression>],
         token: &Token,
         callee_name: &str,
     ) -> Ty {
@@ -1837,7 +1844,7 @@ impl<'a> Resolver<'a> {
         variant: &str,
         field_tys: &[Ty],
         generic_infos: &[GenericInfo],
-        arguments: &[Arc<Expression>],
+        arguments: &[Rc<Expression>],
         token: &Token,
     ) -> Ty {
         let arg_tys: Vec<Ty> = arguments.iter().map(|arg| self.check_expr(arg)).collect();
@@ -1882,18 +1889,18 @@ impl<'a> Resolver<'a> {
         Ty::Named(enum_name.to_string(), args)
     }
 
-    fn check_callable_body(
-        &mut self,
-        params: &[Param],
-        generics: &[GenericParam],
-        return_type: Option<&DataType>,
-        body: &Statement,
-        function_type: FunctionType,
-        purity: Purity,
-        flexible: bool,
-        token: &Token,
-    ) -> Ty {
-        let saved_function = self.current_function.clone();
+    fn check_callable_body(&mut self, context: CallableBodyContext<'_>) -> Ty {
+        let CallableBodyContext {
+            params,
+            generics,
+            return_type,
+            body,
+            function_type,
+            purity,
+            flexible,
+            token,
+        } = context;
+        let saved_function = self.current_function;
         let saved_purity = self.current_pure;
         let saved_callable_token = self.current_callable_token.clone();
         let saved_return = self.current_return_type.clone();
@@ -1933,15 +1940,14 @@ impl<'a> Resolver<'a> {
         if matches!(
             function_type,
             FunctionType::Method | FunctionType::Initializer
-        ) {
-            if let Some(self_ty) = self.current_self_ty.clone() {
-                self.begin_scope();
-                let self_token =
-                    Token::new(TokenType::SelfTerm, "Self".to_string(), None, token.line());
-                self.declare_var(&self_token, self_ty);
-                self.define_var(&self_token);
-                self_scope = true;
-            }
+        ) && let Some(self_ty) = self.current_self_ty.clone()
+        {
+            self.begin_scope();
+            let self_token =
+                Token::new(TokenType::SelfTerm, "Self".to_string(), None, token.line());
+            self.declare_var(&self_token, self_ty);
+            self.define_var(&self_token);
+            self_scope = true;
         }
         self.begin_scope();
         for param in params {
@@ -2039,15 +2045,15 @@ impl<'a> Resolver<'a> {
         result_return
     }
 
-    fn check_expr(&mut self, expression: &Arc<Expression>) -> Ty {
+    fn check_expr(&mut self, expression: &Rc<Expression>) -> Ty {
         expression.accept(self)
     }
 
     fn synthetic_token() -> Token {
-        Token::new(TokenType::EOF, "".to_string(), None, 0)
+        Token::new(TokenType::Eof, "".to_string(), None, 0)
     }
 
-    fn expression_token(expression: &Arc<Expression>) -> Option<Token> {
+    fn expression_token(expression: &Rc<Expression>) -> Option<Token> {
         match expression.as_ref() {
             Expression::Variable(expr) => Some(expr.name.clone()),
             Expression::Call(expr) => Some(expr.paren.clone()),
@@ -2169,7 +2175,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn int_literal(expression: &Arc<Expression>) -> Option<i64> {
+    fn int_literal(expression: &Rc<Expression>) -> Option<i64> {
         match expression.as_ref() {
             Expression::Literal(literal) => match &literal.value {
                 Some(Object::Integer(value)) => Some(*value),
@@ -2319,7 +2325,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         type_name: &str,
         _type_args: &[Ty],
-        arguments: &[Arc<Expression>],
+        arguments: &[Rc<Expression>],
         token: &Token,
     ) -> Ty {
         let Some(info) = self.types.get(type_name).cloned() else {
@@ -2686,10 +2692,9 @@ impl<'a> Resolver<'a> {
             let mut stack = vec![];
             if let Ty::Named(parent, parent_args) =
                 self.ty_from_datatype(&supertype, &map, &mut stack)
+                && self.types.get(&parent).map(|i| i.kind) == Some(TypeKind::Trait)
             {
-                if self.types.get(&parent).map(|i| i.kind) == Some(TypeKind::Trait) {
-                    self.collect_trait_methods(&parent, &parent_args, result, visited);
-                }
+                self.collect_trait_methods(&parent, &parent_args, result, visited);
             }
         }
         self.suppress_bounds = saved_suppress;
@@ -2727,17 +2732,13 @@ impl<'a> Resolver<'a> {
         for supertype in info.supertypes.clone() {
             if let Some((parent, parent_args)) =
                 self.convert_supertype(class_name, &args, &supertype)
+                && self.types.get(&parent).map(|i| i.kind) == Some(TypeKind::Class)
             {
-                if self.types.get(&parent).map(|i| i.kind) == Some(TypeKind::Class) {
-                    let mut nested = visited.clone();
-                    if let Some(found) = self.find_class_chain_method(
-                        &parent,
-                        &parent_args,
-                        method_name,
-                        &mut nested,
-                    ) {
-                        return Some(found);
-                    }
+                let mut nested = visited.clone();
+                if let Some(found) =
+                    self.find_class_chain_method(&parent, &parent_args, method_name, &mut nested)
+                {
+                    return Some(found);
                 }
             }
         }
@@ -2768,10 +2769,9 @@ impl<'a> Resolver<'a> {
         for supertype in &info.supertypes {
             let mut stack = vec![];
             if let Ty::Named(name, args) = self.ty_from_datatype(supertype, &class_map, &mut stack)
+                && self.types.get(&name).map(|i| i.kind) == Some(TypeKind::Trait)
             {
-                if self.types.get(&name).map(|i| i.kind) == Some(TypeKind::Trait) {
-                    trait_supertypes.push((name, args));
-                }
+                trait_supertypes.push((name, args));
             }
         }
         self.suppress_bounds = saved_suppress;
@@ -2878,10 +2878,10 @@ impl<'a> Resolver<'a> {
             self.suppress_bounds = true;
             let ty = self.ty_from_datatype(&alias.datatype, &map, &mut stack);
             self.suppress_bounds = saved_suppress;
-            if let Ty::Named(name, _) = ty {
-                if self.types.get(&name).map(|info| info.kind) == Some(TypeKind::Enum) {
-                    return Some(name);
-                }
+            if let Ty::Named(name, _) = ty
+                && self.types.get(&name).map(|info| info.kind) == Some(TypeKind::Enum)
+            {
+                return Some(name);
             }
         }
         None
@@ -2904,10 +2904,10 @@ impl<'a> Resolver<'a> {
                         segments: capture.path.segments[..capture.path.segments.len() - 1].to_vec(),
                     };
                     let prefix_key = Self::path_key(&prefix);
-                    if self.enum_name_for_key(&prefix_key).as_deref() == Some(subject_enum) {
-                        if let Some(variant) = capture.path.segments.last() {
-                            covered.insert(variant.lexeme().clone());
-                        }
+                    if self.enum_name_for_key(&prefix_key).as_deref() == Some(subject_enum)
+                        && let Some(variant) = capture.path.segments.last()
+                    {
+                        covered.insert(variant.lexeme().clone());
                     }
                 }
             }
@@ -2967,7 +2967,7 @@ impl<'a> Resolver<'a> {
                     .segments
                     .last()
                     .cloned()
-                    .unwrap_or_else(|| Token::new(TokenType::EOF, "".to_string(), None, 0));
+                    .unwrap_or_else(|| Token::new(TokenType::Eof, "".to_string(), None, 0));
                 self.error(
                     &token,
                     format!("Pattern type alias '{}' requires generic arguments.", key),
@@ -2989,7 +2989,7 @@ impl<'a> Resolver<'a> {
             .segments
             .last()
             .cloned()
-            .unwrap_or_else(|| Token::new(TokenType::EOF, "".to_string(), None, 0));
+            .unwrap_or_else(|| Token::new(TokenType::Eof, "".to_string(), None, 0));
         self.error(&token, format!("Undefined type '{}' in pattern.", key));
         Ty::Unknown
     }
@@ -3070,7 +3070,7 @@ impl<'a> Resolver<'a> {
                         .segments
                         .last()
                         .cloned()
-                        .unwrap_or_else(|| Token::new(TokenType::EOF, "".to_string(), None, 0));
+                        .unwrap_or_else(|| Token::new(TokenType::Eof, "".to_string(), None, 0));
                     self.check_pattern_type_compatible(&value_ty, subject_ty, &token);
                 }
             }
@@ -3081,7 +3081,7 @@ impl<'a> Resolver<'a> {
                     .segments
                     .last()
                     .cloned()
-                    .unwrap_or_else(|| Token::new(TokenType::EOF, "".to_string(), None, 0));
+                    .unwrap_or_else(|| Token::new(TokenType::Eof, "".to_string(), None, 0));
                 self.check_pattern_type_compatible(&pattern_ty, subject_ty, &token);
                 let (type_name, type_args) = match &pattern_ty {
                     Ty::Named(name, args) => (name.clone(), args.clone()),
@@ -3154,26 +3154,23 @@ impl<'a> Resolver<'a> {
                         } else {
                             None
                         };
-                    if resolved.is_none() {
-                        if let Some(alias) = self.aliases.get(&key).cloned() {
-                            let map = Self::generic_placeholder_map(&alias.generics);
-                            let mut stack = vec![];
-                            if let Ty::Named(target, _) =
-                                self.ty_from_datatype(&alias.datatype, &map, &mut stack)
-                            {
-                                if self.types.get(&target).map(|info| info.kind)
-                                    == Some(TypeKind::Enum)
-                                {
-                                    resolved = Some(target);
-                                }
-                            }
+                    if resolved.is_none()
+                        && let Some(alias) = self.aliases.get(&key).cloned()
+                    {
+                        let map = Self::generic_placeholder_map(&alias.generics);
+                        let mut stack = vec![];
+                        if let Ty::Named(target, _) =
+                            self.ty_from_datatype(&alias.datatype, &map, &mut stack)
+                            && self.types.get(&target).map(|info| info.kind) == Some(TypeKind::Enum)
+                        {
+                            resolved = Some(target);
                         }
                     }
                     match resolved {
                         Some(enum_name) => (enum_name, segments.last().unwrap().clone()),
                         None => {
                             let token = segments.last().cloned().unwrap_or_else(|| {
-                                Token::new(TokenType::EOF, "".to_string(), None, 0)
+                                Token::new(TokenType::Eof, "".to_string(), None, 0)
                             });
                             self.error(&token, format!("Undefined enum '{}' in pattern.", key));
                             return;
@@ -3237,7 +3234,7 @@ impl<'a> Resolver<'a> {
                             Some(name) if !ambiguous => (name, segments.last().unwrap().clone()),
                             _ => {
                                 let token = segments.last().cloned().unwrap_or_else(|| {
-                                    Token::new(TokenType::EOF, "".to_string(), None, 0)
+                                    Token::new(TokenType::Eof, "".to_string(), None, 0)
                                 });
                                 self.error(
                                     &token,
@@ -3357,7 +3354,7 @@ impl<'a> Resolver<'a> {
 impl<'a> expression::Visitor<Ty> for Resolver<'a> {
     fn visit_comma_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::CommaExpr,
     ) -> Ty {
         let mut last = Ty::Void;
@@ -3369,7 +3366,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_cast_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::CastExpr,
     ) -> Ty {
         let source_ty = self.check_expr(&expression.expression);
@@ -3389,7 +3386,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_ternary_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &expression::TernaryExpr,
     ) -> Ty {
         let predicate = self.check_expr(&expression.predicate);
@@ -3406,7 +3403,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_logical_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::LogicalExpr,
     ) -> Ty {
         let left = self.check_expr(&expression.left);
@@ -3418,7 +3415,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_binary_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::BinaryExpr,
     ) -> Ty {
         let left = self.check_expr(&expression.left);
@@ -3428,7 +3425,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_unary_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::UnaryExpr,
     ) -> Ty {
         let right = self.check_expr(&expression.right);
@@ -3468,7 +3465,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_call_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::CallExpr,
     ) -> Ty {
         let callee_ty = self.check_expr(&expression.callee);
@@ -3518,7 +3515,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_get_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::GetExpr,
     ) -> Ty {
         let object_ty = self.check_expr(&expression.object);
@@ -3527,7 +3524,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_index_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::IndexExpr,
     ) -> Ty {
         let object_ty = self.check_expr(&expression.object);
@@ -3560,7 +3557,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_slice_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::SliceExpr,
     ) -> Ty {
         let object_ty = self.check_expr(&expression.object);
@@ -3596,7 +3593,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_grouping_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::GroupingExpr,
     ) -> Ty {
         self.check_expr(&expression.expression)
@@ -3604,7 +3601,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_literal_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::LiteralExpr,
     ) -> Ty {
         match &expression.value {
@@ -3620,7 +3617,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_array_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &expression::ArrayExpr,
     ) -> Ty {
         let mut element_ty: Option<Ty> = None;
@@ -3657,7 +3654,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_tuple_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::TupleExpr,
     ) -> Ty {
         Ty::Tuple(
@@ -3671,7 +3668,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_interpolated_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::InterpolatedExpr,
     ) -> Ty {
         for part in &expression.parts {
@@ -3684,7 +3681,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_structinit_expression(
         &mut self,
-        _original: &Arc<Expression>,
+        _original: &Rc<Expression>,
         expression: &expression::StructInitExpr,
     ) -> Ty {
         let key = Self::path_key(&expression.name);
@@ -3697,32 +3694,32 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
         let mut resolved_name = key.clone();
         let mut template_args: Option<Vec<Ty>> = None;
         let mut inference_generics: Vec<GenericParam> = vec![];
-        if !self.types.contains_key(&key) {
-            if let Some(alias) = self.aliases.get(&key).cloned() {
-                inference_generics = alias.generics.clone();
-                let map = Self::generic_placeholder_map(&alias.generics);
-                let mut stack = vec![key.clone()];
-                let saved_suppress = self.suppress_bounds;
-                self.suppress_bounds = true;
-                let expanded = self.ty_from_datatype(&alias.datatype, &map, &mut stack);
-                self.suppress_bounds = saved_suppress;
-                match expanded {
-                    Ty::Named(name, args) => {
-                        resolved_name = name;
-                        template_args = Some(args);
-                    }
-                    _ => {
-                        for field in &expression.fields {
-                            if let Some(value) = &field.value {
-                                self.check_expr(value);
-                            }
+        if !self.types.contains_key(&key)
+            && let Some(alias) = self.aliases.get(&key).cloned()
+        {
+            inference_generics = alias.generics.clone();
+            let map = Self::generic_placeholder_map(&alias.generics);
+            let mut stack = vec![key.clone()];
+            let saved_suppress = self.suppress_bounds;
+            self.suppress_bounds = true;
+            let expanded = self.ty_from_datatype(&alias.datatype, &map, &mut stack);
+            self.suppress_bounds = saved_suppress;
+            match expanded {
+                Ty::Named(name, args) => {
+                    resolved_name = name;
+                    template_args = Some(args);
+                }
+                _ => {
+                    for field in &expression.fields {
+                        if let Some(value) = &field.value {
+                            self.check_expr(value);
                         }
-                        self.error(
-                            &name_token,
-                            format!("Alias '{}' does not name a class or struct.", key),
-                        );
-                        return Ty::Unknown;
                     }
+                    self.error(
+                        &name_token,
+                        format!("Alias '{}' does not name a class or struct.", key),
+                    );
+                    return Ty::Unknown;
                 }
             }
         }
@@ -3915,7 +3912,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_lambda_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &expression::LambdaExpr,
     ) -> Ty {
         let param_tys: Vec<Ty> = expression
@@ -3938,16 +3935,16 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
             Purity::Default
         };
         let flexible = expression.return_type.is_none();
-        let ret = self.check_callable_body(
-            &expression.params,
-            &[],
-            expression.return_type.as_ref(),
-            &expression.body,
-            FunctionType::Function,
-            purity.clone(),
+        let ret = self.check_callable_body(CallableBodyContext {
+            params: &expression.params,
+            generics: &[],
+            return_type: expression.return_type.as_ref(),
+            body: &expression.body,
+            function_type: FunctionType::Function,
+            purity: purity.clone(),
             flexible,
-            &token,
-        );
+            token: &token,
+        });
         Ty::Func(FuncTy {
             generics: vec![],
             params: param_tys,
@@ -3958,7 +3955,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 
     fn visit_variable_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &expression::VariableExpr,
     ) -> Ty {
         let found = self
@@ -3993,7 +3990,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    fn check_lvalue(&mut self, target: &Arc<Expression>) -> Ty {
+    fn check_lvalue(&mut self, target: &Rc<Expression>) -> Ty {
         match target.as_ref() {
             Expression::Variable(var) => {
                 if var.name.lexeme() == "Self" {
@@ -4060,18 +4057,18 @@ impl<'a> Resolver<'a> {
             }
             Expression::Get(get) => {
                 let object_ty = self.check_expr(&get.object);
-                if let Ty::Named(owner, _) = &object_ty {
-                    if self.types.get(owner).map(|info| info.kind) == Some(TypeKind::Module) {
-                        self.error(
-                            &get.name,
-                            format!(
-                                "Cannot assign to member '{}' of module '{}'.",
-                                get.name.lexeme(),
-                                owner
-                            ),
-                        );
-                        return Ty::Unknown;
-                    }
+                if let Ty::Named(owner, _) = &object_ty
+                    && self.types.get(owner).map(|info| info.kind) == Some(TypeKind::Module)
+                {
+                    self.error(
+                        &get.name,
+                        format!(
+                            "Cannot assign to member '{}' of module '{}'.",
+                            get.name.lexeme(),
+                            owner
+                        ),
+                    );
+                    return Ty::Unknown;
                 }
                 let access = self.member_access(&object_ty, &get.name);
                 if !access.is_field && !access.dynamic {
@@ -4188,11 +4185,11 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
             (None, Some(init_ty)) => init_ty.clone(),
             (None, None) => Ty::Unknown,
         };
-        if let Some(scope) = self.scopes.last_mut() {
-            if let Some(info) = scope.get_mut(statement.name.lexeme()) {
-                info.ty = final_ty;
-                info.initialized = true;
-            }
+        if let Some(scope) = self.scopes.last_mut()
+            && let Some(info) = scope.get_mut(statement.name.lexeme())
+        {
+            info.ty = final_ty;
+            info.initialized = true;
         }
         Ty::Void
     }
@@ -4306,33 +4303,33 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                 None => otherwise_ty,
                 Some(existing) => self.unify_branch_types(existing, otherwise_ty, &token, "Case"),
             });
-        } else if let Ty::Named(subject_name, _) = &subject_ty {
-            if self.types.get(subject_name).map(|info| info.kind) == Some(TypeKind::Enum) {
-                let mut covered = HashSet::new();
-                let mut exhaustive = false;
-                for arm in &statement.arms {
-                    self.cover_pattern(&arm.pattern, subject_name, &mut covered, &mut exhaustive);
-                }
-                if !exhaustive {
-                    let missing: Vec<String> = self
-                        .types
-                        .get(subject_name)
-                        .unwrap()
-                        .variants
-                        .iter()
-                        .filter(|variant| !covered.contains(variant.name.lexeme()))
-                        .map(|variant| variant.name.lexeme().clone())
-                        .collect();
-                    if !missing.is_empty() {
-                        self.error(
-                            &token,
-                            format!(
-                                "Case on enum '{}' is not exhaustive; missing variant(s) {}.",
-                                subject_name,
-                                missing.join(", ")
-                            ),
-                        );
-                    }
+        } else if let Ty::Named(subject_name, _) = &subject_ty
+            && self.types.get(subject_name).map(|info| info.kind) == Some(TypeKind::Enum)
+        {
+            let mut covered = HashSet::new();
+            let mut exhaustive = false;
+            for arm in &statement.arms {
+                self.cover_pattern(&arm.pattern, subject_name, &mut covered, &mut exhaustive);
+            }
+            if !exhaustive {
+                let missing: Vec<String> = self
+                    .types
+                    .get(subject_name)
+                    .unwrap()
+                    .variants
+                    .iter()
+                    .filter(|variant| !covered.contains(variant.name.lexeme()))
+                    .map(|variant| variant.name.lexeme().clone())
+                    .collect();
+                if !missing.is_empty() {
+                    self.error(
+                        &token,
+                        format!(
+                            "Case on enum '{}' is not exhaustive; missing variant(s) {}.",
+                            subject_name,
+                            missing.join(", ")
+                        ),
+                    );
                 }
             }
         }
@@ -4520,7 +4517,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         };
         let module_ty = match self.module_exports_for(statement) {
             Some(exports) => {
-                self.install_module(&exports, &[alias_token.clone()]);
+                self.install_module(&exports, std::slice::from_ref(&alias_token));
                 Ty::Named(alias_token.lexeme().clone(), vec![])
             }
             None => Ty::Unknown,
@@ -4584,21 +4581,20 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
     fn visit_function_statement(&mut self, statement: &Function) -> Ty {
         let purity = Self::purity_of(&statement.purity);
         let flexible = statement.return_type.is_none();
-        let ret = self.check_callable_body(
-            &statement.params,
-            &statement.generics,
-            statement.return_type.as_ref(),
-            &statement.body,
-            FunctionType::Function,
+        let ret = self.check_callable_body(CallableBodyContext {
+            params: &statement.params,
+            generics: &statement.generics,
+            return_type: statement.return_type.as_ref(),
+            body: &statement.body,
+            function_type: FunctionType::Function,
             purity,
             flexible,
-            &statement.name,
-        );
-        if flexible {
-            if let Some(GlobalSymbol::Function(sig)) = self.globals.get_mut(statement.name.lexeme())
-            {
-                sig.inferred_return = Some(ret);
-            }
+            token: &statement.name,
+        });
+        if flexible
+            && let Some(GlobalSymbol::Function(sig)) = self.globals.get_mut(statement.name.lexeme())
+        {
+            sig.inferred_return = Some(ret);
         }
         Ty::Void
     }
@@ -4618,10 +4614,10 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         let saved_self = self.current_self_ty.clone();
         let saved_generics = self.generics.clone();
         let saved_bounds = self.generic_bounds.clone();
-        let saved_function = self.current_function.clone();
+        let saved_function = self.current_function;
         let saved_purity = self.current_pure;
         let saved_return = self.current_return_type.clone();
-        let saved_scopes = std::mem::replace(&mut self.scopes, vec![]);
+        let saved_scopes = std::mem::take(&mut self.scopes);
 
         let name = statement.name.lexeme().clone();
         let placeholder_args: Vec<Ty> = statement
@@ -4676,13 +4672,11 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                         );
                     }
                 }
-                Statement::FunctionSig(sig) => {
-                    if !seen_methods.insert(sig.name.lexeme().clone()) {
-                        self.error(
-                            &sig.name,
-                            format!("Duplicate method '{}'.", sig.name.lexeme()),
-                        );
-                    }
+                Statement::FunctionSig(sig) if !seen_methods.insert(sig.name.lexeme().clone()) => {
+                    self.error(
+                        &sig.name,
+                        format!("Duplicate method '{}'.", sig.name.lexeme()),
+                    );
                 }
                 _ => (),
             }
@@ -4718,16 +4712,16 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                     };
                     let flexible =
                         func.return_type.is_none() && function_type != FunctionType::Initializer;
-                    let ret = self.check_callable_body(
-                        &func.params,
-                        &func.generics,
-                        func.return_type.as_ref(),
-                        &func.body,
+                    let ret = self.check_callable_body(CallableBodyContext {
+                        params: &func.params,
+                        generics: &func.generics,
+                        return_type: func.return_type.as_ref(),
+                        body: &func.body,
                         function_type,
-                        Self::purity_of(&func.purity),
+                        purity: Self::purity_of(&func.purity),
                         flexible,
-                        &func.name,
-                    );
+                        token: &func.name,
+                    });
                     if func.return_type.is_none() {
                         self.associate_method_inference(&name, func.name.lexeme(), ret);
                     }
@@ -4762,10 +4756,10 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         let saved_self = self.current_self_ty.clone();
         let saved_generics = self.generics.clone();
         let saved_bounds = self.generic_bounds.clone();
-        let saved_function = self.current_function.clone();
+        let saved_function = self.current_function;
         let saved_purity = self.current_pure;
         let saved_return = self.current_return_type.clone();
-        let saved_scopes = std::mem::replace(&mut self.scopes, vec![]);
+        let saved_scopes = std::mem::take(&mut self.scopes);
 
         let name = statement.name.lexeme().clone();
         let placeholder_args: Vec<Ty> = statement
@@ -4822,16 +4816,16 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                             format!("Duplicate method '{}'.", func.name.lexeme()),
                         );
                     }
-                    let ret = self.check_callable_body(
-                        &func.params,
-                        &func.generics,
-                        func.return_type.as_ref(),
-                        &func.body,
-                        FunctionType::Method,
-                        Self::purity_of(&func.purity),
-                        func.return_type.is_none(),
-                        &func.name,
-                    );
+                    let ret = self.check_callable_body(CallableBodyContext {
+                        params: &func.params,
+                        generics: &func.generics,
+                        return_type: func.return_type.as_ref(),
+                        body: &func.body,
+                        function_type: FunctionType::Method,
+                        purity: Self::purity_of(&func.purity),
+                        flexible: func.return_type.is_none(),
+                        token: &func.name,
+                    });
                     if func.return_type.is_none() {
                         self.associate_method_inference(&name, func.name.lexeme(), ret);
                     }
@@ -5170,7 +5164,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn rewrite_generics(generics: &mut Vec<GenericParam>, rewrite: &HashMap<String, Vec<Token>>) {
+    fn rewrite_generics(generics: &mut [GenericParam], rewrite: &HashMap<String, Vec<Token>>) {
         for generic in generics.iter_mut() {
             generic.bounds = generic
                 .bounds
@@ -5326,14 +5320,13 @@ impl<'a> Resolver<'a> {
     }
 
     fn associate_method_inference(&mut self, owner: &str, method_name: &str, inferred: Ty) {
-        if let Some(info) = self.types.get_mut(owner) {
-            if let Some(stored) = info
+        if let Some(info) = self.types.get_mut(owner)
+            && let Some(stored) = info
                 .methods
                 .iter_mut()
                 .find(|stored| stored.sig.name == method_name)
-            {
-                stored.sig.inferred_return = Some(inferred);
-            }
+        {
+            stored.sig.inferred_return = Some(inferred);
         }
     }
 }

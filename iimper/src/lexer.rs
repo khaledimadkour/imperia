@@ -38,12 +38,17 @@ impl Lexer {
         token_type: TokenType,
         lexeme: String,
         literal: Option<Object>,
-        line: u32,
-        column: u32,
-        offset: usize,
-        length: usize,
+        span: TokenSpan,
     ) -> Token {
-        let token = Token::with_span(token_type, lexeme, literal, line, column, offset, length);
+        let token = Token::with_span(
+            token_type,
+            lexeme,
+            literal,
+            span.line,
+            span.column,
+            span.offset,
+            span.length,
+        );
         match &self.source_file {
             Some(source) => token.with_source(source.clone()),
             None => token,
@@ -73,13 +78,15 @@ impl Lexer {
         }
 
         self.tokens.push(self.make_token(
-            TokenType::EOF,
+            TokenType::Eof,
             String::from(""),
             Option::None,
-            self.line,
-            self.column_at(self.current),
-            self.current,
-            0,
+            TokenSpan {
+                line: self.line,
+                column: self.column_at(self.current),
+                offset: self.current,
+                length: 0,
+            },
         ));
         self.tokens
     }
@@ -93,23 +100,23 @@ impl Lexer {
             '[' => self.add_token(TokenType::LeftBracket, None),
             ']' => self.add_token(TokenType::RightBracket, None),
             '{' => {
-                if let Some(ctx) = self.templates.last_mut() {
-                    if ctx.in_interpolation {
-                        ctx.brace_depth += 1;
-                    }
+                if let Some(ctx) = self.templates.last_mut()
+                    && ctx.in_interpolation
+                {
+                    ctx.brace_depth += 1;
                 }
                 self.add_token(TokenType::LeftBrace, None);
             }
             '}' => {
                 let mut closes_interpolation = false;
-                if let Some(ctx) = self.templates.last_mut() {
-                    if ctx.in_interpolation {
-                        if ctx.brace_depth > 0 {
-                            ctx.brace_depth -= 1;
-                        } else {
-                            ctx.in_interpolation = false;
-                            closes_interpolation = true;
-                        }
+                if let Some(ctx) = self.templates.last_mut()
+                    && ctx.in_interpolation
+                {
+                    if ctx.brace_depth > 0 {
+                        ctx.brace_depth -= 1;
+                    } else {
+                        ctx.in_interpolation = false;
+                        closes_interpolation = true;
                     }
                 }
                 if closes_interpolation {
@@ -327,10 +334,12 @@ impl Lexer {
                     TokenType::TemplateEnd,
                     "`".to_string(),
                     None,
-                    self.line,
-                    self.column_at(self.current.saturating_sub(1)),
-                    self.current.saturating_sub(1),
-                    1,
+                    TokenSpan {
+                        line: self.line,
+                        column: self.column_at(self.current.saturating_sub(1)),
+                        offset: self.current.saturating_sub(1),
+                        length: 1,
+                    },
                 ));
                 self.templates.pop();
                 return;
@@ -342,10 +351,12 @@ impl Lexer {
                     TokenType::InterpolationStart,
                     "${".to_string(),
                     None,
-                    self.line,
-                    self.column_at(self.current.saturating_sub(2)),
-                    self.current.saturating_sub(2),
-                    2,
+                    TokenSpan {
+                        line: self.line,
+                        column: self.column_at(self.current.saturating_sub(2)),
+                        offset: self.current.saturating_sub(2),
+                        length: 2,
+                    },
                 ));
                 if let Some(ctx) = self.templates.last_mut() {
                     ctx.in_interpolation = true;
@@ -412,10 +423,12 @@ impl Lexer {
                 TokenType::TemplateText,
                 text.clone(),
                 Some(Object::String(text)),
-                self.line,
-                self.column_at(self.start),
-                self.start,
-                length,
+                TokenSpan {
+                    line: self.line,
+                    column: self.column_at(self.start),
+                    offset: self.start,
+                    length,
+                },
             ));
         }
     }
@@ -444,7 +457,7 @@ impl Lexer {
             }
 
             let number = match self.source[self.start..self.current]
-                .into_iter()
+                .iter()
                 .collect::<String>()
                 .parse()
             {
@@ -457,7 +470,7 @@ impl Lexer {
             self.add_token(TokenType::Float, Some(Object::Float(number)));
         } else {
             let number = match self.source[self.start..self.current]
-                .into_iter()
+                .iter()
                 .collect::<String>()
                 .parse()
             {
@@ -503,10 +516,12 @@ impl Lexer {
                     TokenType::String,
                     value.clone(),
                     Some(Object::String(value)),
-                    self.line,
-                    self.column_at(self.start),
-                    self.start,
-                    self.current - self.start,
+                    TokenSpan {
+                        line: self.line,
+                        column: self.column_at(self.start),
+                        offset: self.start,
+                        length: self.current - self.start,
+                    },
                 ));
                 return;
             }
@@ -615,10 +630,12 @@ impl Lexer {
             token_type,
             text,
             literal,
-            self.line,
-            column,
-            self.start,
-            self.current - self.start,
+            TokenSpan {
+                line: self.line,
+                column,
+                offset: self.start,
+                length: self.current - self.start,
+            },
         ));
     }
     fn is_at_end(&self) -> bool {
@@ -629,6 +646,13 @@ impl Lexer {
 struct TemplateContext {
     in_interpolation: bool,
     brace_depth: usize,
+}
+
+struct TokenSpan {
+    line: u32,
+    column: u32,
+    offset: usize,
+    length: usize,
 }
 
 #[cfg(test)]

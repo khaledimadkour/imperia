@@ -1,10 +1,6 @@
-use std::sync::Arc;
+use std::rc::Rc;
 
-use crate::{
-    datatype::Path,
-    expression::Expression,
-    token::Token
-};
+use crate::{datatype::Path, expression::Expression, token::Token};
 
 #[derive(PartialEq, Clone, Debug)]
 pub enum Pattern {
@@ -18,7 +14,7 @@ pub enum Pattern {
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct LiteralPattern {
-    pub value: Arc<Expression>,
+    pub value: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]

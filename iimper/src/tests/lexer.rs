@@ -122,7 +122,7 @@ fn unicode_identifier_and_string_are_safe() {
 fn empty_source_yields_only_eof() {
     let (tokens, _) = scan("");
     assert_eq!(tokens.len(), 1);
-    assert_eq!(types_of(&tokens)[0], TokenType::EOF);
+    assert_eq!(types_of(&tokens)[0], TokenType::Eof);
 }
 
 #[test]

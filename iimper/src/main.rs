@@ -15,22 +15,22 @@ use crate::{
     token::{SourceFile, Token},
 };
 
-mod token;
-mod error;
-mod class;
-mod lexer;
-mod parser;
-mod native;
-mod pattern;
-mod datatype;
 mod callable;
-mod resolver;
-mod function;
-mod statement;
-mod expression;
-mod token_type;
-mod interpreter;
+mod class;
+mod datatype;
 mod environment;
+mod error;
+mod expression;
+mod function;
+mod interpreter;
+mod lexer;
+mod native;
+mod parser;
+mod pattern;
+mod resolver;
+mod statement;
+mod token;
+mod token_type;
 
 pub struct Imperia {
     is_repl: bool,
@@ -138,8 +138,8 @@ impl Imperia {
         }
         if let Err(error) = interpreter.interpret(self, statements) {
             match error {
-                Error::RuntimeError(e) => self.runtime_error(e),
-                Error::TypeError(e) => self.type_error(e),
+                Error::Runtime(e) => self.runtime_error(*e),
+                Error::Type(e) => self.type_error(*e),
                 _ => (),
             }
         }
@@ -239,37 +239,35 @@ impl Imperia {
         eprintln!("{}{} |{}", blue, gutter, reset);
         eprintln!("{}{} |{} {}", blue, number, reset, text);
 
-        if let Some(column) = column {
-            if column > 0 {
-                let prefix: usize = text
-                    .chars()
-                    .take(column as usize - 1)
-                    .map(display_width)
-                    .sum();
-                let width: usize = text
-                    .chars()
-                    .skip(column as usize - 1)
-                    .take(length.max(1))
-                    .map(display_width)
-                    .sum::<usize>()
-                    .max(1);
-                eprintln!(
-                    "{}{} |{} {}{}{}{}",
-                    blue,
-                    gutter,
-                    reset,
-                    " ".repeat(prefix),
-                    red,
-                    "^".repeat(width),
-                    reset
-                );
-            }
+        if let Some(column) = column
+            && column > 0
+        {
+            let display_width = |c| if c == '\t' { 4 } else { 1 };
+
+            let prefix: usize = text
+                .chars()
+                .take(column as usize - 1)
+                .map(display_width)
+                .sum();
+            let width: usize = text
+                .chars()
+                .skip(column as usize - 1)
+                .take(length.max(1))
+                .map(display_width)
+                .sum::<usize>()
+                .max(1);
+            eprintln!(
+                "{}{} |{} {}{}{}{}",
+                blue,
+                gutter,
+                reset,
+                " ".repeat(prefix),
+                red,
+                "^".repeat(width),
+                reset
+            );
         }
     }
-}
-
-fn display_width(character: char) -> usize {
-    if character == '\t' { 4 } else { 1 }
 }
 
 fn main() {

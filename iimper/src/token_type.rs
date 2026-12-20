@@ -114,7 +114,7 @@ pub enum TokenType {
     InterpolationEnd,
 
     // Special Tokens
-    EOF,
+    Eof,
 }
 
 fn keywords() -> &'static HashMap<&'static str, TokenType> {

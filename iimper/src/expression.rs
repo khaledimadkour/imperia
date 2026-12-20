@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::rc::Rc;
 
 use crate::{
     datatype::{DataType, Path},
@@ -29,7 +29,7 @@ pub enum Expression {
 }
 
 impl Expression {
-    pub fn accept<T, V: Visitor<T>>(self: &Arc<Self>, visitor: &mut V) -> T {
+    pub fn accept<T, V: Visitor<T>>(self: &Rc<Self>, visitor: &mut V) -> T {
         match self.as_ref() {
             Expression::Comma(expr) => visitor.visit_comma_expression(self, expr),
             Expression::Cast(expr) => visitor.visit_cast_expression(self, expr),
@@ -53,128 +53,126 @@ impl Expression {
     }
 }
 pub trait Visitor<T> {
-    fn visit_comma_expression(&mut self, original: &Arc<Expression>, expression: &CommaExpr) -> T;
-    fn visit_cast_expression(&mut self, original: &Arc<Expression>, expression: &CastExpr) -> T;
+    fn visit_comma_expression(&mut self, original: &Rc<Expression>, expression: &CommaExpr) -> T;
+    fn visit_cast_expression(&mut self, original: &Rc<Expression>, expression: &CastExpr) -> T;
     fn visit_ternary_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &TernaryExpr,
     ) -> T;
     fn visit_logical_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &LogicalExpr,
     ) -> T;
-    fn visit_binary_expression(&mut self, original: &Arc<Expression>, expression: &BinaryExpr)
-    -> T;
-    fn visit_unary_expression(&mut self, original: &Arc<Expression>, expression: &UnaryExpr) -> T;
-    fn visit_call_expression(&mut self, original: &Arc<Expression>, expression: &CallExpr) -> T;
-    fn visit_get_expression(&mut self, original: &Arc<Expression>, expression: &GetExpr) -> T;
-    fn visit_index_expression(&mut self, original: &Arc<Expression>, expression: &IndexExpr) -> T;
-    fn visit_slice_expression(&mut self, original: &Arc<Expression>, expression: &SliceExpr) -> T;
+    fn visit_binary_expression(&mut self, original: &Rc<Expression>, expression: &BinaryExpr) -> T;
+    fn visit_unary_expression(&mut self, original: &Rc<Expression>, expression: &UnaryExpr) -> T;
+    fn visit_call_expression(&mut self, original: &Rc<Expression>, expression: &CallExpr) -> T;
+    fn visit_get_expression(&mut self, original: &Rc<Expression>, expression: &GetExpr) -> T;
+    fn visit_index_expression(&mut self, original: &Rc<Expression>, expression: &IndexExpr) -> T;
+    fn visit_slice_expression(&mut self, original: &Rc<Expression>, expression: &SliceExpr) -> T;
     fn visit_grouping_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &GroupingExpr,
     ) -> T;
     fn visit_literal_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &LiteralExpr,
     ) -> T;
     fn visit_interpolated_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &InterpolatedExpr,
     ) -> T;
-    fn visit_array_expression(&mut self, original: &Arc<Expression>, expression: &ArrayExpr) -> T;
-    fn visit_tuple_expression(&mut self, original: &Arc<Expression>, expression: &TupleExpr) -> T;
+    fn visit_array_expression(&mut self, original: &Rc<Expression>, expression: &ArrayExpr) -> T;
+    fn visit_tuple_expression(&mut self, original: &Rc<Expression>, expression: &TupleExpr) -> T;
     fn visit_structinit_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &StructInitExpr,
     ) -> T;
-    fn visit_lambda_expression(&mut self, original: &Arc<Expression>, expression: &LambdaExpr)
-    -> T;
+    fn visit_lambda_expression(&mut self, original: &Rc<Expression>, expression: &LambdaExpr) -> T;
     fn visit_variable_expression(
         &mut self,
-        original: &Arc<Expression>,
+        original: &Rc<Expression>,
         expression: &VariableExpr,
     ) -> T;
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct CommaExpr {
-    pub expressions: Vec<Arc<Expression>>,
+    pub expressions: Vec<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct CastExpr {
-    pub expression: Arc<Expression>,
+    pub expression: Rc<Expression>,
     pub as_operator: Token,
     pub datatype: DataType,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct TernaryExpr {
-    pub predicate: Arc<Expression>,
+    pub predicate: Rc<Expression>,
     pub conditional_operator: Token,
-    pub true_expr: Arc<Expression>,
+    pub true_expr: Rc<Expression>,
     pub else_operator: Token,
-    pub false_expr: Arc<Expression>,
+    pub false_expr: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct LogicalExpr {
-    pub left: Arc<Expression>,
+    pub left: Rc<Expression>,
     pub operator: Token,
-    pub right: Arc<Expression>,
+    pub right: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct BinaryExpr {
-    pub left: Arc<Expression>,
+    pub left: Rc<Expression>,
     pub operator: Token,
-    pub right: Arc<Expression>,
+    pub right: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct UnaryExpr {
     pub operator: Token,
-    pub right: Arc<Expression>,
+    pub right: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct CallExpr {
-    pub callee: Arc<Expression>,
+    pub callee: Rc<Expression>,
     pub paren: Token,
-    pub arguments: Vec<Arc<Expression>>,
+    pub arguments: Vec<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct GetExpr {
-    pub object: Arc<Expression>,
+    pub object: Rc<Expression>,
     pub name: Token,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct IndexExpr {
-    pub object: Arc<Expression>,
+    pub object: Rc<Expression>,
     pub bracket: Token,
-    pub index: Arc<Expression>,
+    pub index: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct SliceExpr {
-    pub object: Arc<Expression>,
+    pub object: Rc<Expression>,
     pub bracket: Token,
-    pub start: Option<Arc<Expression>>,
-    pub end: Option<Arc<Expression>>,
+    pub start: Option<Rc<Expression>>,
+    pub end: Option<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct GroupingExpr {
-    pub expression: Arc<Expression>,
+    pub expression: Rc<Expression>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -190,17 +188,17 @@ pub struct InterpolatedExpr {
 #[derive(PartialEq, Clone, Debug)]
 pub enum InterpolationPart {
     Text(String),
-    Expression(Arc<Expression>),
+    Expression(Rc<Expression>),
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct ArrayExpr {
-    pub elements: Vec<Arc<Expression>>,
+    pub elements: Vec<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
 pub struct TupleExpr {
-    pub elements: Vec<Arc<Expression>>,
+    pub elements: Vec<Rc<Expression>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -224,5 +222,5 @@ pub struct VariableExpr {
 #[derive(PartialEq, Clone, Debug)]
 pub struct FieldInit {
     pub name: Token,
-    pub value: Option<Arc<Expression>>,
+    pub value: Option<Rc<Expression>>,
 }

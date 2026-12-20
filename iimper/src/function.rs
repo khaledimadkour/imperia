@@ -1,17 +1,14 @@
-use std::{
-    any::Any,
-    fmt::Debug,
-    fmt::Display
-};
+use std::{any::Any, fmt::Debug, fmt::Display};
 
 use crate::{
+    callable::Callable,
     class::NativeInstance,
     datatype::DataType,
     environment::Env,
     error::{Error, RuntimeError},
+    statement,
     statement::{Param, Statement},
     token::Object,
-    callable::Callable, statement
 };
 
 #[derive(Clone)]
@@ -38,10 +35,10 @@ impl Function {
 
     fn bound_self(&self) -> Result<Object, Error> {
         self.closure.get("Self").ok_or_else(|| {
-            Error::RuntimeError(RuntimeError::new(
+            Error::Runtime(Box::new(RuntimeError::new(
                 self.declaration.name.clone(),
                 "Undefined 'Self'.",
-            ))
+            )))
         })
     }
 }
@@ -67,28 +64,28 @@ impl Callable for Function {
                 continue;
             }
             let Some(argument) = arguments.get(argument_index) else {
-                return Err(Error::RuntimeError(RuntimeError::new(
+                return Err(Error::Runtime(Box::new(RuntimeError::new(
                     self.declaration.name.clone(),
                     "Wrong number of arguments.",
-                )));
+                ))));
             };
             environment.define(param.name.lexeme().clone(), argument.clone());
             argument_index += 1;
         }
         if argument_index != arguments.len() {
-            return Err(Error::RuntimeError(RuntimeError::new(
+            return Err(Error::Runtime(Box::new(RuntimeError::new(
                 self.declaration.name.clone(),
                 "Wrong number of arguments.",
-            )));
+            ))));
         }
 
         let result = match self.declaration.body.as_ref() {
             Statement::Block(block) => interpreter.execute_block(block, environment),
             Statement::Expr(expr) => interpreter.evaluate_in_env(&expr.expression, environment),
-            _ => Err(Error::RuntimeError(RuntimeError::new(
+            _ => Err(Error::Runtime(Box::new(RuntimeError::new(
                 self.declaration.name.clone(),
                 "Expect block.",
-            ))),
+            )))),
         };
 
         match result {
@@ -103,7 +100,7 @@ impl Callable for Function {
                 if self.is_initializer {
                     self.bound_self()
                 } else {
-                    Ok(value)
+                    Ok(*value)
                 }
             }
             Err(e) => Err(e),

@@ -2,21 +2,21 @@ use crate::token::{Object, Token};
 
 #[derive(Debug)]
 pub enum Error {
-    RuntimeError(RuntimeError),
-    ParseError(ParseError),
-    TypeError(TypeError),
-    ReturnSignal(Object),
+    Runtime(Box<RuntimeError>),
+    Parse(ParseError),
+    Type(Box<TypeError>),
+    ReturnSignal(Box<Object>),
     ContinueSignal,
     BreakSignal,
 }
 
-impl Error {
-    pub fn to_string(&self) -> String {
+impl std::fmt::Display for Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::RuntimeError(_runtime_error) => format!("RuntimeError"),
-            Error::ParseError(_parse_error) => format!("ParseError"),
-            Error::TypeError(_type_error) => format!("TypeError"),
-            Error::ReturnSignal(_) | Error::ContinueSignal | Error::BreakSignal => format!(""),
+            Error::Runtime(_) => formatter.write_str("RuntimeError"),
+            Error::Parse(_) => formatter.write_str("ParseError"),
+            Error::Type(_) => formatter.write_str("TypeError"),
+            Error::ReturnSignal(_) | Error::ContinueSignal | Error::BreakSignal => Ok(()),
         }
     }
 }
