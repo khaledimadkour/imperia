@@ -2,7 +2,13 @@ use super::*;
 use crate::token_type::TokenType;
 
 fn scan(source: &str) -> (Vec<Token>, bool) {
-    let mut imperia = Imperia { is_repl: false, had_error: false, had_runtime_error: false, script_dir: None, sources: vec![] };
+    let mut imperia = Imperia {
+        is_repl: false,
+        had_error: false,
+        had_runtime_error: false,
+        script_dir: None,
+        sources: vec![],
+    };
     let lexer = Lexer::new(source.chars().collect(), "<test>");
     let tokens = lexer.scan_tokens(&mut imperia);
     (tokens, imperia.had_error)
@@ -131,7 +137,10 @@ fn escapes_and_interpolation_tokens() {
     assert!(!had_error);
     let ts = types_of(&tokens);
     assert_eq!(ts[0], TokenType::String);
-    assert_eq!(tokens[0].literal().clone(), Some(Object::String("a\nb".to_string())));
+    assert_eq!(
+        tokens[0].literal().clone(),
+        Some(Object::String("a\nb".to_string()))
+    );
     assert_eq!(ts[1], TokenType::TemplateStart);
     assert_eq!(ts[2], TokenType::TemplateText);
     assert_eq!(ts[3], TokenType::InterpolationStart);

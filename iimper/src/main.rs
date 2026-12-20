@@ -1,28 +1,36 @@
 use std::{
-    env,
-    fs,
+    env, fs,
     io::{self, ErrorKind, Write},
     path::PathBuf,
     process::exit,
-    sync::Arc
+    sync::Arc,
 };
 
 use crate::{
-    error::{RuntimeError, TypeError},
+    error::{Error, RuntimeError, TypeError},
+    interpreter::Interpreter,
     lexer::Lexer,
     parser::Parser,
-    token::{SourceFile, Token}
+    resolver::Resolver,
+    token::{SourceFile, Token},
 };
 
-mod token_type;
 mod token;
+mod error;
+mod class;
 mod lexer;
 mod parser;
-mod expression;
+mod native;
 mod pattern;
-mod statement;
 mod datatype;
-mod error;
+mod callable;
+mod resolver;
+mod function;
+mod statement;
+mod expression;
+mod token_type;
+mod interpreter;
+mod environment;
 
 pub struct Imperia {
     is_repl: bool,
@@ -34,7 +42,13 @@ pub struct Imperia {
 
 impl Imperia {
     fn main() {
-        let mut imperia = Imperia {is_repl: false, had_error: false, had_runtime_error: false, script_dir: None, sources: vec![]};
+        let mut imperia = Imperia {
+            is_repl: false,
+            had_error: false,
+            had_runtime_error: false,
+            script_dir: None,
+            sources: vec![],
+        };
         let args: Vec<String> = env::args().collect();
 
         if args.len() > 2 {
@@ -52,7 +66,9 @@ impl Imperia {
 
     /// Runs the Imperia file
     fn run_file(&mut self, path: &str) {
-        self.script_dir = std::path::Path::new(path).parent().map(|parent| parent.to_path_buf());
+        self.script_dir = std::path::Path::new(path)
+            .parent()
+            .map(|parent| parent.to_path_buf());
         let contents = match fs::read_to_string(path) {
             Ok(c) => c,
             Err(e) => {
@@ -67,18 +83,21 @@ impl Imperia {
         };
         self.run(&contents, path);
 
-        if self.had_runtime_error { exit(70); /* Sysexit code EX_SOFTWARE */ }
-        if self.had_error { exit(65); /* Sysexit code EX_DATAERR */ }
+        if self.had_runtime_error {
+            exit(70); /* Sysexit code EX_SOFTWARE */
+        }
+        if self.had_error {
+            exit(65); /* Sysexit code EX_DATAERR */
+        }
     }
 
     /// Runs the REPL
     fn run_prompt(&mut self) {
-
         loop {
             print!(">> ");
 
             io::stdout().flush().unwrap();
-            
+
             let mut line = String::new();
             match io::stdin().read_line(&mut line) {
                 Err(_) | Ok(0) => break, // EOF
@@ -99,7 +118,6 @@ impl Imperia {
         if self.had_error {
             return;
         }
-
         let mut parser: Parser = Parser::new(tokens);
         let statements = match parser.parse(self) {
             Ok(s) => s,
@@ -108,9 +126,32 @@ impl Imperia {
                 return;
             }
         };
+        let mut interpreter: Interpreter = Interpreter::new(self.is_repl);
+        if let Some(directory) = &self.script_dir {
+            interpreter.add_library_root(directory.clone());
+        }
+        let mut resolver: Resolver = Resolver::new(self, &mut interpreter);
+        resolver.resolve_statements(&statements);
+        if self.had_error {
+            self.had_error = true;
+            return;
+        }
+        if let Err(error) = interpreter.interpret(self, statements) {
+            match error {
+                Error::RuntimeError(e) => self.runtime_error(e),
+                Error::TypeError(e) => self.type_error(e),
+                _ => (),
+            }
+        }
+    }
 
-        for statement in statements {
-            println!("{:?}", statement);
+    pub fn push_source(&mut self, name: impl Into<String>, text: impl Into<String>) {
+        self.sources.push(Arc::new(SourceFile::new(name, text)));
+    }
+
+    pub fn pop_source(&mut self) {
+        if self.sources.len() > 1 {
+            self.sources.pop();
         }
     }
 
@@ -121,26 +162,51 @@ impl Imperia {
 
     fn token_error(&mut self, token: Token, message: &str) {
         let source = token.source().cloned();
-        self.report_at(token.line(), Some(token.column()), token.length(), message, source);
+        self.report_at(
+            token.line(),
+            Some(token.column()),
+            token.length(),
+            message,
+            source,
+        );
         self.had_error = true;
     }
 
     fn runtime_error(&mut self, error: RuntimeError) {
         let RuntimeError { name, message, .. } = error;
         let source = name.source().cloned();
-        self.report_at(name.line(), Some(name.column()), name.length(), &message, source);
+        self.report_at(
+            name.line(),
+            Some(name.column()),
+            name.length(),
+            &message,
+            source,
+        );
         self.had_runtime_error = true;
     }
 
     fn type_error(&mut self, error: TypeError) {
         let TypeError { name, message } = error;
         let source = name.source().cloned();
-        self.report_at(name.line(), Some(name.column()), name.length(), &message, source);
+        self.report_at(
+            name.line(),
+            Some(name.column()),
+            name.length(),
+            &message,
+            source,
+        );
         self.had_runtime_error = true;
     }
 
     /// Prints an error diagnostic with its source line and a caret under the token.
-    fn report_at(&mut self, line: u32, column: Option<u32>, length: usize, message: &str, source: Option<Arc<SourceFile>>) {
+    fn report_at(
+        &mut self,
+        line: u32,
+        column: Option<u32>,
+        length: usize,
+        message: &str,
+        source: Option<Arc<SourceFile>>,
+    ) {
         let color = std::io::IsTerminal::is_terminal(&std::io::stderr());
         let (bold, red, blue, reset) = if color {
             ("\x1b[1m", "\x1b[31m", "\x1b[34m", "\x1b[0m")
@@ -151,7 +217,10 @@ impl Imperia {
         eprintln!("{}{}error{}: {}", bold, red, reset, message);
 
         let source = source.or_else(|| self.sources.last().cloned());
-        let name = source.as_ref().map(|source| source.name.clone()).unwrap_or_else(|| "<script>".to_string());
+        let name = source
+            .as_ref()
+            .map(|source| source.name.clone())
+            .unwrap_or_else(|| "<script>".to_string());
         match column {
             Some(column) if column > 0 => eprintln!("{} --> {}:{}:{}", blue, name, line, column),
             _ => eprintln!("{} --> {}:{}", blue, name, line),
@@ -172,14 +241,28 @@ impl Imperia {
 
         if let Some(column) = column {
             if column > 0 {
-                let prefix: usize = text.chars().take(column as usize - 1).map(display_width).sum();
-                let width: usize = text.chars()
+                let prefix: usize = text
+                    .chars()
+                    .take(column as usize - 1)
+                    .map(display_width)
+                    .sum();
+                let width: usize = text
+                    .chars()
                     .skip(column as usize - 1)
                     .take(length.max(1))
                     .map(display_width)
                     .sum::<usize>()
                     .max(1);
-                eprintln!("{}{} |{} {}{}{}{}", blue, gutter, reset, " ".repeat(prefix), red, "^".repeat(width), reset);
+                eprintln!(
+                    "{}{} |{} {}{}{}{}",
+                    blue,
+                    gutter,
+                    reset,
+                    " ".repeat(prefix),
+                    red,
+                    "^".repeat(width),
+                    reset
+                );
             }
         }
     }
@@ -189,4 +272,6 @@ fn display_width(character: char) -> usize {
     if character == '\t' { 4 } else { 1 }
 }
 
-fn main() { Imperia::main(); }
+fn main() {
+    Imperia::main();
+}

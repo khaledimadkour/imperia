@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::{
     datatype::{DataType, Path},
     statement::{Param, Statement},
-    token::{Token, Object}
+    token::{Object, Token},
 };
 
 #[derive(PartialEq, Clone, Debug)]
@@ -55,22 +55,52 @@ impl Expression {
 pub trait Visitor<T> {
     fn visit_comma_expression(&mut self, original: &Arc<Expression>, expression: &CommaExpr) -> T;
     fn visit_cast_expression(&mut self, original: &Arc<Expression>, expression: &CastExpr) -> T;
-    fn visit_ternary_expression(&mut self, original: &Arc<Expression>, expression: &TernaryExpr) -> T;
-    fn visit_logical_expression(&mut self, original: &Arc<Expression>, expression: &LogicalExpr) -> T;
-    fn visit_binary_expression(&mut self, original: &Arc<Expression>, expression: &BinaryExpr) -> T;
+    fn visit_ternary_expression(
+        &mut self,
+        original: &Arc<Expression>,
+        expression: &TernaryExpr,
+    ) -> T;
+    fn visit_logical_expression(
+        &mut self,
+        original: &Arc<Expression>,
+        expression: &LogicalExpr,
+    ) -> T;
+    fn visit_binary_expression(&mut self, original: &Arc<Expression>, expression: &BinaryExpr)
+    -> T;
     fn visit_unary_expression(&mut self, original: &Arc<Expression>, expression: &UnaryExpr) -> T;
     fn visit_call_expression(&mut self, original: &Arc<Expression>, expression: &CallExpr) -> T;
     fn visit_get_expression(&mut self, original: &Arc<Expression>, expression: &GetExpr) -> T;
     fn visit_index_expression(&mut self, original: &Arc<Expression>, expression: &IndexExpr) -> T;
     fn visit_slice_expression(&mut self, original: &Arc<Expression>, expression: &SliceExpr) -> T;
-    fn visit_grouping_expression(&mut self, original: &Arc<Expression>, expression: &GroupingExpr) -> T;
-    fn visit_literal_expression(&mut self, original: &Arc<Expression>, expression: &LiteralExpr) -> T;
-    fn visit_interpolated_expression(&mut self, original: &Arc<Expression>, expression: &InterpolatedExpr) -> T;
+    fn visit_grouping_expression(
+        &mut self,
+        original: &Arc<Expression>,
+        expression: &GroupingExpr,
+    ) -> T;
+    fn visit_literal_expression(
+        &mut self,
+        original: &Arc<Expression>,
+        expression: &LiteralExpr,
+    ) -> T;
+    fn visit_interpolated_expression(
+        &mut self,
+        original: &Arc<Expression>,
+        expression: &InterpolatedExpr,
+    ) -> T;
     fn visit_array_expression(&mut self, original: &Arc<Expression>, expression: &ArrayExpr) -> T;
     fn visit_tuple_expression(&mut self, original: &Arc<Expression>, expression: &TupleExpr) -> T;
-    fn visit_structinit_expression(&mut self, original: &Arc<Expression>, expression: &StructInitExpr) -> T;
-    fn visit_lambda_expression(&mut self, original: &Arc<Expression>, expression: &LambdaExpr) -> T;
-    fn visit_variable_expression(&mut self, original: &Arc<Expression>, expression: &VariableExpr) -> T;
+    fn visit_structinit_expression(
+        &mut self,
+        original: &Arc<Expression>,
+        expression: &StructInitExpr,
+    ) -> T;
+    fn visit_lambda_expression(&mut self, original: &Arc<Expression>, expression: &LambdaExpr)
+    -> T;
+    fn visit_variable_expression(
+        &mut self,
+        original: &Arc<Expression>,
+        expression: &VariableExpr,
+    ) -> T;
 }
 
 #[derive(PartialEq, Clone, Debug)]

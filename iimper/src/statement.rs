@@ -4,7 +4,7 @@ use crate::{
     datatype::{DataType, Path},
     expression::Expression,
     pattern::Pattern,
-    token::Token
+    token::Token,
 };
 
 #[derive(PartialEq, Clone, Debug)]
@@ -296,4 +296,3 @@ pub struct CatchClause {
     pub datatype: DataType,
     pub body: Box<Statement>,
 }
-

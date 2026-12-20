@@ -3,16 +3,16 @@ use std::sync::Arc;
 use crate::{
     Imperia,
     token::{Object, SourceFile, Token},
-    token_type::{TokenType, get_keyword}
+    token_type::{TokenType, get_keyword},
 };
 
 /// A Lexer holds the internal state while processing the text to recognise and extract the tokens
 pub struct Lexer {
-    source:  Vec<char>,
-    tokens:  Vec<Token>,
-    start:   usize,
+    source: Vec<char>,
+    tokens: Vec<Token>,
+    start: usize,
     current: usize,
-    line:    u32,
+    line: u32,
     templates: Vec<TemplateContext>,
     source_file: Option<Arc<SourceFile>>,
 }
@@ -22,10 +22,27 @@ impl Lexer {
     pub fn new(source: Vec<char>, name: &str) -> Self {
         let text: String = source.iter().collect();
         let source_file = Arc::new(SourceFile::new(name, text));
-        Lexer { source, tokens: vec![], start: 0, current: 0, line: 1, templates: vec![], source_file: Some(source_file) }
+        Lexer {
+            source,
+            tokens: vec![],
+            start: 0,
+            current: 0,
+            line: 1,
+            templates: vec![],
+            source_file: Some(source_file),
+        }
     }
 
-    fn make_token(&self, token_type: TokenType, lexeme: String, literal: Option<Object>, line: u32, column: u32, offset: usize, length: usize) -> Token {
+    fn make_token(
+        &self,
+        token_type: TokenType,
+        lexeme: String,
+        literal: Option<Object>,
+        line: u32,
+        column: u32,
+        offset: usize,
+        length: usize,
+    ) -> Token {
         let token = Token::with_span(token_type, lexeme, literal, line, column, offset, length);
         match &self.source_file {
             Some(source) => token.with_source(source.clone()),
@@ -34,10 +51,13 @@ impl Lexer {
     }
 
     pub fn scan_tokens(mut self, imperia: &mut Imperia) -> Vec<Token> {
-
         while !self.is_at_end() {
             self.start = self.current;
-            if self.templates.last().is_some_and(|ctx| !ctx.in_interpolation) {
+            if self
+                .templates
+                .last()
+                .is_some_and(|ctx| !ctx.in_interpolation)
+            {
                 self.scan_template_text(imperia);
             } else {
                 self.scan_token(imperia);
@@ -45,21 +65,32 @@ impl Lexer {
         }
 
         if !self.templates.is_empty() {
-            imperia.error(self.line, self.column_at(self.start), "Unterminated interpolated string");
+            imperia.error(
+                self.line,
+                self.column_at(self.start),
+                "Unterminated interpolated string",
+            );
         }
 
-        self.tokens.push(self.make_token(TokenType::EOF, String::from(""), Option::None, self.line, self.column_at(self.current), self.current, 0));
+        self.tokens.push(self.make_token(
+            TokenType::EOF,
+            String::from(""),
+            Option::None,
+            self.line,
+            self.column_at(self.current),
+            self.current,
+            0,
+        ));
         self.tokens
     }
 
     fn scan_token(&mut self, imperia: &mut Imperia) {
-
         let current_char: char = self.advance();
 
         match current_char {
-            '(' => self.add_token(TokenType::LeftParen,    None),
-            ')' => self.add_token(TokenType::RightParen,   None),
-            '[' => self.add_token(TokenType::LeftBracket,  None),
+            '(' => self.add_token(TokenType::LeftParen, None),
+            ')' => self.add_token(TokenType::RightParen, None),
+            '[' => self.add_token(TokenType::LeftBracket, None),
             ']' => self.add_token(TokenType::RightBracket, None),
             '{' => {
                 if let Some(ctx) = self.templates.last_mut() {
@@ -87,47 +118,83 @@ impl Lexer {
                     self.add_token(TokenType::RightBrace, None);
                 }
             }
-            ',' => self.add_token(TokenType::Comma,        None),
-            ';' => self.add_token(TokenType::Semicolon,    None),
-            ':' => self.add_token(TokenType::Colon,        None),
-            '?' => self.add_token(TokenType::Question,     None),
+            ',' => self.add_token(TokenType::Comma, None),
+            ';' => self.add_token(TokenType::Semicolon, None),
+            ':' => self.add_token(TokenType::Colon, None),
+            '?' => self.add_token(TokenType::Question, None),
 
             '.' => {
-                let token_type = if self.next_matches('.') {TokenType::DotDot} else {TokenType::Dot};
+                let token_type = if self.next_matches('.') {
+                    TokenType::DotDot
+                } else {
+                    TokenType::Dot
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '!' => {
-                let token_type = if self.next_matches('=') {TokenType::BangEqual} else {TokenType::Bang};
+                let token_type = if self.next_matches('=') {
+                    TokenType::BangEqual
+                } else {
+                    TokenType::Bang
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '=' => {
-                let token_type = if self.next_matches('=') {TokenType::EqualEqual} else {TokenType::Equal};
+                let token_type = if self.next_matches('=') {
+                    TokenType::EqualEqual
+                } else {
+                    TokenType::Equal
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '+' => {
-                let token_type = if self.next_matches('=') {TokenType::PlusEqual} else {TokenType::Plus};
+                let token_type = if self.next_matches('=') {
+                    TokenType::PlusEqual
+                } else {
+                    TokenType::Plus
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '-' => {
-                let token_type = if self.next_matches('=') {TokenType::MinusEqual} else {TokenType::Minus};
+                let token_type = if self.next_matches('=') {
+                    TokenType::MinusEqual
+                } else {
+                    TokenType::Minus
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '%' => {
-                let token_type = if self.next_matches('=') {TokenType::PercentEqual} else {TokenType::Percent};
+                let token_type = if self.next_matches('=') {
+                    TokenType::PercentEqual
+                } else {
+                    TokenType::Percent
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '&' => {
-                let token_type = if self.next_matches('=') {TokenType::AmpersandEqual} else {TokenType::Ampersand};
+                let token_type = if self.next_matches('=') {
+                    TokenType::AmpersandEqual
+                } else {
+                    TokenType::Ampersand
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '|' => {
-                let token_type = if self.next_matches('=') {TokenType::PipeEqual} else {TokenType::Pipe};
+                let token_type = if self.next_matches('=') {
+                    TokenType::PipeEqual
+                } else {
+                    TokenType::Pipe
+                };
                 self.add_token(token_type, None);
-            },
+            }
             '^' => {
-                let token_type = if self.next_matches('=') {TokenType::CaretEqual} else {TokenType::Caret};
+                let token_type = if self.next_matches('=') {
+                    TokenType::CaretEqual
+                } else {
+                    TokenType::Caret
+                };
                 self.add_token(token_type, None);
-            },
+            }
 
             '>' => {
                 let token_type = if self.next_matches('=') {
@@ -141,9 +208,9 @@ impl Lexer {
                 } else {
                     TokenType::Greater
                 };
-                
+
                 self.add_token(token_type, None);
-            },
+            }
             '<' => {
                 let token_type = if self.next_matches('=') {
                     TokenType::LesserEqual
@@ -156,9 +223,9 @@ impl Lexer {
                 } else {
                     TokenType::Lesser
                 };
-                
+
                 self.add_token(token_type, None);
-            },
+            }
             '*' => {
                 let token_type = if self.next_matches('=') {
                     TokenType::StarEqual
@@ -171,16 +238,16 @@ impl Lexer {
                 } else {
                     TokenType::Star
                 };
-                
+
                 self.add_token(token_type, None);
-            },
+            }
 
             '/' => {
-                if self.next_matches('/') { // Comment
+                if self.next_matches('/') {
+                    // Comment
                     while self.lookahead() != '\n' && !self.is_at_end() {
                         self.advance();
                     } // Skips until end of line or end of file
-                
                 } else if self.next_matches('*') {
                     let mut counter = 0;
                     while !self.is_at_end() {
@@ -188,7 +255,9 @@ impl Lexer {
                             self.line += 1;
                         }
                         if self.lookahead() == '*' && self.lookahead_next() == '/' {
-                            if counter == 0 {break}
+                            if counter == 0 {
+                                break;
+                            }
                             counter -= 1;
                         } else if self.lookahead() == '/' && self.lookahead_next() == '*' {
                             counter += 1;
@@ -197,35 +266,45 @@ impl Lexer {
                     }
 
                     if self.is_at_end() {
-                        imperia.error(self.line, self.column_at(self.start), "Unterminated block comment");
+                        imperia.error(
+                            self.line,
+                            self.column_at(self.start),
+                            "Unterminated block comment",
+                        );
                         return;
                     }
-                    
+
                     self.advance(); // consumes '*'
                     self.advance(); // consumes '/'
-
                 } else if self.next_matches('=') {
                     self.add_token(TokenType::SlashEqual, None);
                 } else {
                     self.add_token(TokenType::Slash, None);
                 }
-            },
+            }
 
             ' ' | '\r' | '\t' => (), // whitespace
-            '\n' => self.line += 1, // newline
+            '\n' => self.line += 1,  // newline
 
             // Literals
             '"' => self.string(imperia),
             '`' => {
                 self.add_token(TokenType::TemplateStart, None);
-                self.templates.push(TemplateContext { in_interpolation: false, brace_depth: 0 });
+                self.templates.push(TemplateContext {
+                    in_interpolation: false,
+                    brace_depth: 0,
+                });
             }
             '\'' => self.char(imperia),
-            num if num.is_ascii_digit() => {self.number(imperia)},
-            
-            letter if Self::is_alpha(letter) => {self.identifier()},
+            num if num.is_ascii_digit() => self.number(imperia),
 
-            _ => imperia.error(self.line, self.column_at(self.start), "Unexpected character.")
+            letter if Self::is_alpha(letter) => self.identifier(),
+
+            _ => imperia.error(
+                self.line,
+                self.column_at(self.start),
+                "Unexpected character.",
+            ),
         };
     }
 
@@ -233,21 +312,41 @@ impl Lexer {
         let mut text = String::new();
         loop {
             if self.is_at_end() {
-                imperia.error(self.line, self.column_at(self.start), "Unterminated interpolated string");
+                imperia.error(
+                    self.line,
+                    self.column_at(self.start),
+                    "Unterminated interpolated string",
+                );
                 self.templates.pop();
                 return;
             }
             let c = self.advance();
             if c == '`' {
                 self.push_template_text(text);
-                self.tokens.push(self.make_token(TokenType::TemplateEnd, "`".to_string(), None, self.line, self.column_at(self.current.saturating_sub(1)), self.current.saturating_sub(1), 1));
+                self.tokens.push(self.make_token(
+                    TokenType::TemplateEnd,
+                    "`".to_string(),
+                    None,
+                    self.line,
+                    self.column_at(self.current.saturating_sub(1)),
+                    self.current.saturating_sub(1),
+                    1,
+                ));
                 self.templates.pop();
                 return;
             }
             if c == '$' && self.lookahead() == '{' {
                 self.advance();
                 self.push_template_text(text);
-                self.tokens.push(self.make_token(TokenType::InterpolationStart, "${".to_string(), None, self.line, self.column_at(self.current.saturating_sub(2)), self.current.saturating_sub(2), 2));
+                self.tokens.push(self.make_token(
+                    TokenType::InterpolationStart,
+                    "${".to_string(),
+                    None,
+                    self.line,
+                    self.column_at(self.current.saturating_sub(2)),
+                    self.current.saturating_sub(2),
+                    2,
+                ));
                 if let Some(ctx) = self.templates.last_mut() {
                     ctx.in_interpolation = true;
                     ctx.brace_depth = 0;
@@ -260,7 +359,11 @@ impl Lexer {
                     text.push('{');
                     continue;
                 }
-                imperia.error(self.line, self.column_at(self.start), "Unexpected '{' in interpolated string");
+                imperia.error(
+                    self.line,
+                    self.column_at(self.start),
+                    "Unexpected '{' in interpolated string",
+                );
                 self.templates.pop();
                 return;
             }
@@ -270,13 +373,21 @@ impl Lexer {
                     text.push('}');
                     continue;
                 }
-                imperia.error(self.line, self.column_at(self.start), "Unexpected '}' in interpolated string");
+                imperia.error(
+                    self.line,
+                    self.column_at(self.start),
+                    "Unexpected '}' in interpolated string",
+                );
                 self.templates.pop();
                 return;
             }
             if c == '\\' {
                 if self.is_at_end() {
-                    imperia.error(self.line, self.column_at(self.start), "Unterminated interpolated string");
+                    imperia.error(
+                        self.line,
+                        self.column_at(self.start),
+                        "Unterminated interpolated string",
+                    );
                     self.templates.pop();
                     return;
                 }
@@ -310,7 +421,9 @@ impl Lexer {
     }
 
     fn identifier(&mut self) {
-        while Self::is_alphanumeric(self.lookahead()) {self.advance();}
+        while Self::is_alphanumeric(self.lookahead()) {
+            self.advance();
+        }
 
         let text: String = self.source[self.start..self.current].iter().collect();
         let token_type = get_keyword(&text).unwrap_or(TokenType::Identifier);
@@ -319,7 +432,9 @@ impl Lexer {
     }
 
     fn number(&mut self, imperia: &mut Imperia) {
-        while self.lookahead().is_ascii_digit() { self.advance(); }
+        while self.lookahead().is_ascii_digit() {
+            self.advance();
+        }
 
         if self.lookahead() == '.' && self.lookahead_next().is_ascii_digit() {
             self.advance();
@@ -328,7 +443,11 @@ impl Lexer {
                 self.advance();
             }
 
-            let number = match self.source[self.start..self.current].into_iter().collect::<String>().parse() {
+            let number = match self.source[self.start..self.current]
+                .into_iter()
+                .collect::<String>()
+                .parse()
+            {
                 Ok(num) => num,
                 _ => {
                     imperia.error(self.line, self.column_at(self.start), "Float Overflow");
@@ -337,7 +456,11 @@ impl Lexer {
             };
             self.add_token(TokenType::Float, Some(Object::Float(number)));
         } else {
-            let number = match self.source[self.start..self.current].into_iter().collect::<String>().parse() {
+            let number = match self.source[self.start..self.current]
+                .into_iter()
+                .collect::<String>()
+                .parse()
+            {
                 Ok(num) => num,
                 _ => {
                     imperia.error(self.line, self.column_at(self.start), "Integer Overflow");
@@ -408,13 +531,21 @@ impl Lexer {
 
     fn char(&mut self, imperia: &mut Imperia) {
         if self.is_at_end() {
-            imperia.error(self.line, self.column_at(self.start), "Unterminated character");
+            imperia.error(
+                self.line,
+                self.column_at(self.start),
+                "Unterminated character",
+            );
             return;
         }
         let c = self.advance();
         let value = if c == '\\' {
             if self.is_at_end() {
-                imperia.error(self.line, self.column_at(self.start), "Unterminated character");
+                imperia.error(
+                    self.line,
+                    self.column_at(self.start),
+                    "Unterminated character",
+                );
                 return;
             }
             Self::decode_escape(self.advance())
@@ -422,7 +553,11 @@ impl Lexer {
             c
         };
         if self.is_at_end() || self.advance() != '\'' {
-            imperia.error(self.line, self.column_at(self.start), "Unterminated or invalid character literal");
+            imperia.error(
+                self.line,
+                self.column_at(self.start),
+                "Unterminated or invalid character literal",
+            );
             return;
         }
         self.add_token(TokenType::Char, Some(Object::Char(value)));
@@ -442,25 +577,30 @@ impl Lexer {
     }
 
     fn lookahead(&self) -> char {
-        if self.is_at_end() {return '\0'}
+        if self.is_at_end() {
+            return '\0';
+        }
         self.source[self.current]
     }
 
     fn lookahead_next(&self) -> char {
-        if self.current+1 >= self.source.len() {return '\0'}
-        self.source[self.current+1]
+        if self.current + 1 >= self.source.len() {
+            return '\0';
+        }
+        self.source[self.current + 1]
     }
 
     fn next_matches(&mut self, expected: char) -> bool {
-        if self.is_at_end() {return false}
+        if self.is_at_end() {
+            return false;
+        }
         if self.source[self.current] != expected {
-            return false
+            return false;
         }
 
         self.current += 1;
         true
     }
-
 
     fn advance(&mut self) -> char {
         let c = self.source[self.current];
@@ -471,7 +611,15 @@ impl Lexer {
     fn add_token(&mut self, token_type: TokenType, literal: Option<Object>) {
         let text: String = self.source[self.start..self.current].iter().collect();
         let column = self.column_at(self.start);
-        self.tokens.push(self.make_token(token_type, text, literal, self.line, column, self.start, self.current - self.start));
+        self.tokens.push(self.make_token(
+            token_type,
+            text,
+            literal,
+            self.line,
+            column,
+            self.start,
+            self.current - self.start,
+        ));
     }
     fn is_at_end(&self) -> bool {
         self.current >= self.source.len()

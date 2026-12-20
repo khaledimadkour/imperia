@@ -1,7 +1,10 @@
-use crate::expression::Expression;
-use crate::datatype::Path;
-use crate::token::Token;
 use std::sync::Arc;
+
+use crate::{
+    datatype::Path,
+    expression::Expression,
+    token::Token
+};
 
 #[derive(PartialEq, Clone, Debug)]
 pub enum Pattern {
@@ -45,4 +48,3 @@ pub struct FieldPattern {
     pub name: Token,
     pub pattern: Option<Pattern>,
 }
-

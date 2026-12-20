@@ -48,7 +48,10 @@ fn parses_program_declaration_and_typed_let() {
     match &function_body(&statements).statements[0] {
         Statement::Let(declaration) => {
             assert_eq!(declaration.name.lexeme(), "x");
-            assert!(matches!(declaration.datatype, Some(DataType::Primitive(_, _))));
+            assert!(matches!(
+                declaration.datatype,
+                Some(DataType::Primitive(_, _))
+            ));
             assert!(matches!(
                 declaration.initializer.as_deref(),
                 Some(Expression::Literal(LiteralExpr {
@@ -68,10 +71,14 @@ fn parses_additive_expression_with_multiplication_precedence() {
     };
 
     match declaration.initializer.as_deref().unwrap() {
-        Expression::Binary(BinaryExpr { operator, right, .. }) => {
+        Expression::Binary(BinaryExpr {
+            operator, right, ..
+        }) => {
             assert_eq!(operator.token_type(), TokenType::Plus);
-            assert!(matches!(right.as_ref(), Expression::Binary(BinaryExpr { operator, .. })
-                if operator.token_type() == TokenType::Star));
+            assert!(
+                matches!(right.as_ref(), Expression::Binary(BinaryExpr { operator, .. })
+                if operator.token_type() == TokenType::Star)
+            );
         }
         other => panic!("expected binary expression, got {other:?}"),
     }
@@ -84,8 +91,10 @@ fn parses_assignment_statement_and_operator() {
     match &function_body(&statements).statements[0] {
         Statement::Assign(assign) => {
             assert_eq!(assign.operator.token_type(), TokenType::PlusEqual);
-            assert!(matches!(assign.target.as_ref(), Expression::Variable(VariableExpr { name })
-                if name.lexeme() == "total"));
+            assert!(
+                matches!(assign.target.as_ref(), Expression::Variable(VariableExpr { name })
+                if name.lexeme() == "total")
+            );
         }
         other => panic!("expected assignment, got {other:?}"),
     }
@@ -93,19 +102,24 @@ fn parses_assignment_statement_and_operator() {
 
 #[test]
 fn parses_function_parameters_and_trailing_expression() {
-    let statements = unwrap_parse(
-        "Program demo; Func add(a: Int, b: Int): Int { Let sum: Int = a + b; sum }",
-    );
+    let statements =
+        unwrap_parse("Program demo; Func add(a: Int, b: Int): Int { Let sum: Int = a + b; sum }");
 
     match &statements[1] {
         Statement::Function(function) => {
             assert_eq!(function.name.lexeme(), "add");
             assert_eq!(function.params.len(), 2);
-            assert!(matches!(function.return_type, Some(DataType::Primitive(_, _))));
+            assert!(matches!(
+                function.return_type,
+                Some(DataType::Primitive(_, _))
+            ));
             match function.body.as_ref() {
                 Statement::Block(block) => {
                     assert_eq!(block.statements.len(), 1);
-                    assert!(matches!(block.trailing_expr.as_deref(), Some(Expression::Variable(_))));
+                    assert!(matches!(
+                        block.trailing_expr.as_deref(),
+                        Some(Expression::Variable(_))
+                    ));
                 }
                 other => panic!("expected function block, got {other:?}"),
             }
@@ -122,11 +136,20 @@ fn parses_if_else_and_nested_blocks() {
 
     match &function_body(&statements).statements[0] {
         Statement::If(if_statement) => {
-            assert!(matches!(if_statement.condition.as_ref(), Expression::Literal(LiteralExpr {
-                value: Some(crate::token::Object::Boolean(true)),
-            })));
-            assert!(matches!(if_statement.then_branch.as_ref(), Statement::Block(_)));
-            assert!(matches!(if_statement.else_branch.as_deref(), Some(Statement::Block(_))));
+            assert!(matches!(
+                if_statement.condition.as_ref(),
+                Expression::Literal(LiteralExpr {
+                    value: Some(crate::token::Object::Boolean(true)),
+                })
+            ));
+            assert!(matches!(
+                if_statement.then_branch.as_ref(),
+                Statement::Block(_)
+            ));
+            assert!(matches!(
+                if_statement.else_branch.as_deref(),
+                Some(Statement::Block(_))
+            ));
         }
         other => panic!("expected if statement, got {other:?}"),
     }
@@ -139,11 +162,16 @@ fn parses_calls_arrays_and_indexing() {
     match &function_body(&statements).statements[0] {
         Statement::Expr(expression) => match expression.expression.as_ref() {
             Expression::Index(index) => {
-                assert!(matches!(index.object.as_ref(), Expression::Call(CallExpr { arguments, .. })
-                    if arguments.len() == 1));
-                assert!(matches!(index.index.as_ref(), Expression::Literal(LiteralExpr {
-                    value: Some(crate::token::Object::Integer(0)),
-                })));
+                assert!(
+                    matches!(index.object.as_ref(), Expression::Call(CallExpr { arguments, .. })
+                    if arguments.len() == 1)
+                );
+                assert!(matches!(
+                    index.index.as_ref(),
+                    Expression::Literal(LiteralExpr {
+                        value: Some(crate::token::Object::Integer(0)),
+                    })
+                ));
             }
             other => panic!("expected index expression, got {other:?}"),
         },
@@ -169,14 +197,15 @@ fn parses_case_with_wildcard_and_otherwise_patterns() {
 
 #[test]
 fn parses_lambda_expression() {
-    let statements = unwrap_parse(
-        "Program demo; Func main() { Let double = Func |x: Int|: Int x * 2; }",
-    );
+    let statements =
+        unwrap_parse("Program demo; Func main() { Let double = Func |x: Int|: Int x * 2; }");
 
     match &function_body(&statements).statements[0] {
         Statement::Let(declaration) => {
-            assert!(matches!(declaration.initializer.as_deref(), Some(Expression::Lambda(LambdaExpr { params, return_type: Some(_), .. }))
-                if params.len() == 1));
+            assert!(
+                matches!(declaration.initializer.as_deref(), Some(Expression::Lambda(LambdaExpr { params, return_type: Some(_), .. }))
+                if params.len() == 1)
+            );
         }
         other => panic!("expected let statement, got {other:?}"),
     }

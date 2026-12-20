@@ -13,12 +13,12 @@ pub enum DataType {
 impl DataType {
     pub fn get_token(&self) -> &Token {
         match self {
-            DataType::Primitive(token, _)    => token,
-            DataType::Array    (token, _)    => token,
-            DataType::Tuple    (token, _)    => token,
-            DataType::Named    (token, _, _) => token,
-            DataType::Function (token, _, _) => token,
-            DataType::SelfType (token)       => token,
+            DataType::Primitive(token, _) => token,
+            DataType::Array(token, _) => token,
+            DataType::Tuple(token, _) => token,
+            DataType::Named(token, _, _) => token,
+            DataType::Function(token, _, _) => token,
+            DataType::SelfType(token) => token,
         }
     }
 }

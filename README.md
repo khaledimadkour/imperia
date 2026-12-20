@@ -85,8 +85,8 @@ Imperia is in early design and implementation. Here is the roadmap:
 - [x] Grammar designed
 - [x] Lexer
 - [x] Parser
-- [ ] Type checker
-- [ ] Tree-walk interpreter
+- [x] Type checker
+- [x] Tree-walk interpreter
 - [ ] Standard library
 - [ ] Compiler
  

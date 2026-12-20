@@ -1,18 +1,27 @@
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc
+};
 
-use crate::token_type::TokenType;
+use crate::{
+    callable::CallableObject,
+    class::NativeInstance,
+    token_type::TokenType
+};
 
-/// A Token is the set of lexical tokens that are in the Imperia programming language 
+/// A Token is the set of lexical tokens that are in the Imperia programming language
 #[derive(Debug, Clone)]
 pub struct Token {
     token_type: TokenType,
-    lexeme:     String,
-    literal:    Option<Object>,
-    line:       u32,
-    column:     u32,
-    offset:     usize,
-    length:     usize,
-    source:     Option<Arc<SourceFile>>,
+    lexeme: String,
+    literal: Option<Object>,
+    line: u32,
+    column: u32,
+    offset: usize,
+    length: usize,
+    source: Option<Arc<SourceFile>>,
 }
 
 impl Token {
@@ -30,7 +39,15 @@ impl Token {
         }
     }
 
-    pub fn with_span(token_type: TokenType, lexeme: String, literal: Option<Object>, line: u32, column: u32, offset: usize, length: usize) -> Self {
+    pub fn with_span(
+        token_type: TokenType,
+        lexeme: String,
+        literal: Option<Object>,
+        line: u32,
+        column: u32,
+        offset: usize,
+        length: usize,
+    ) -> Self {
         Self {
             token_type,
             lexeme,
@@ -56,7 +73,7 @@ impl Token {
         self.token_type
     }
 
-    pub fn lexeme(&self) -> &str {
+    pub fn lexeme(&self) -> &String {
         &self.lexeme
     }
 
@@ -72,6 +89,7 @@ impl Token {
         self.column
     }
 
+    #[allow(dead_code)]
     pub fn offset(&self) -> usize {
         self.offset
     }
@@ -83,17 +101,34 @@ impl Token {
 
 impl PartialEq for Token {
     fn eq(&self, other: &Self) -> bool {
-        self.token_type == other.token_type &&
-        self.lexeme == other.lexeme &&
-        self.literal == other.literal &&
-        self.line == other.line
+        self.token_type == other.token_type
+            && self.lexeme == other.lexeme
+            && self.literal == other.literal
+            && self.line == other.line
     }
 }
 
 impl std::fmt::Display for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?} {} {:?}", self.token_type, self.lexeme, self.literal)
+        write!(
+            f,
+            "{:?} {} {:?}",
+            self.token_type, self.lexeme, self.literal
+        )
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: HashMap<String, usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumValue {
+    pub enum_name: String,
+    pub variant: String,
+    pub fields: Vec<Object>,
 }
 
 /// Datatype for all primitive datatypes, similar to Java's Object
@@ -106,23 +141,27 @@ pub enum Object {
     Boolean(bool),
     Array(Rc<RefCell<Vec<Object>>>),
     Tuple(Rc<RefCell<Vec<Object>>>),
+    Callable(CallableObject),
+    Instance(NativeInstance),
+    EnumType(Rc<EnumDef>),
+    EnumConstructor(Rc<EnumDef>, String),
+    EnumValue(Rc<EnumValue>),
     Void,
-} 
+}
 
 impl std::fmt::Display for Object {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Object::String(s)            => write!(f, "{}",  s),
-            Object::Char(c)                => write!(f, "{}",  c),
-            Object::Integer(i)              => write!(f, "{}",  i),
+            Object::String(s) => write!(f, "{}", s),
+            Object::Char(c) => write!(f, "{}", c),
+            Object::Integer(i) => write!(f, "{}", i),
             Object::Float(fl) => write!(f, "{}", fl),
-            Object::Boolean(b)             => write!(f, "{}",  b),
-            Object::Void                          => write!(f,   "Void"),
-            Object::Array(a)    => {
+            Object::Boolean(b) => write!(f, "{}", b),
+            Object::Array(a) => {
                 let values: Vec<String> = a.borrow().iter().map(|v| v.to_string()).collect();
                 write!(f, "[{}]", values.join(", "))
             }
-            Object::Tuple(t)    => {
+            Object::Tuple(t) => {
                 let values: Vec<String> = t.borrow().iter().map(|v| v.to_string()).collect();
                 if values.len() == 1 {
                     write!(f, "({},)", values[0])
@@ -130,6 +169,19 @@ impl std::fmt::Display for Object {
                     write!(f, "({})", values.join(", "))
                 }
             }
+            Object::Callable(c) => write!(f, "{:?}", c),
+            Object::Instance(i) => write!(f, "{:?}", i),
+            Object::EnumType(e) => write!(f, "{}", e.name),
+            Object::EnumConstructor(e, variant) => write!(f, "{}.{}", e.name, variant),
+            Object::EnumValue(v) => {
+                if v.fields.is_empty() {
+                    write!(f, "{}.{}", v.enum_name, v.variant)
+                } else {
+                    let values: Vec<String> = v.fields.iter().map(|v| v.to_string()).collect();
+                    write!(f, "{}.{}({})", v.enum_name, v.variant, values.join(", "))
+                }
+            }
+            Object::Void => write!(f, "Void"),
         }
     }
 }
@@ -180,7 +232,6 @@ impl Object {
     }
 }
 
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceFile {
     pub name: String,
@@ -189,6 +240,13 @@ pub struct SourceFile {
 
 impl SourceFile {
     pub fn new(name: impl Into<String>, text: impl Into<String>) -> Self {
-        Self { name: name.into(), text: text.into() }
+        Self {
+            name: name.into(),
+            text: text.into(),
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/token.rs"]
+mod tests;
