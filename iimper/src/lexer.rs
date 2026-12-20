@@ -1,7 +1,10 @@
-use crate::{
-    Imperia, token::{Object, SourceFile, Token}, token_type::{TokenType, get_keyword}
-};
 use std::sync::Arc;
+
+use crate::{
+    Imperia,
+    token::{Object, SourceFile, Token},
+    token_type::{TokenType, get_keyword}
+};
 
 /// A Lexer holds the internal state while processing the text to recognise and extract the tokens
 pub struct Lexer {
@@ -486,7 +489,7 @@ mod tests {
     use crate::token_type::TokenType;
 
     fn scan(source: &str) -> (Vec<Token>, bool) {
-        let mut imperia = Imperia { is_repl: false, had_error: false, script_dir: None, sources: vec![] };
+        let mut imperia = Imperia { is_repl: false, had_error: false, had_runtime_error: false, script_dir: None, sources: vec![] };
         let lexer = Lexer::new(source.chars().collect(), "<test>");
         let tokens = lexer.scan_tokens(&mut imperia);
         (tokens, imperia.had_error)

@@ -1,27 +1,40 @@
 use std::{
-    env, fs, io::{self, ErrorKind, Write}, path::PathBuf, process::exit, sync::Arc
+    env,
+    fs,
+    io::{self, ErrorKind, Write},
+    path::PathBuf,
+    process::exit,
+    sync::Arc
 };
 
-use crate::{lexer::Lexer, token::{SourceFile, Token}};
+use crate::{
+    error::{RuntimeError, TypeError},
+    lexer::Lexer,
+    parser::Parser,
+    token::{SourceFile, Token}
+};
 
 mod token_type;
 mod token;
 mod lexer;
+mod parser;
 mod expression;
 mod pattern;
 mod statement;
 mod datatype;
+mod error;
 
 pub struct Imperia {
     is_repl: bool,
     had_error: bool,
+    had_runtime_error: bool,
     script_dir: Option<PathBuf>,
     sources: Vec<Arc<SourceFile>>,
 }
 
 impl Imperia {
     fn main() {
-        let mut imperia = Imperia {is_repl: false, had_error: false, script_dir: None, sources: vec![]};
+        let mut imperia = Imperia {is_repl: false, had_error: false, had_runtime_error: false, script_dir: None, sources: vec![]};
         let args: Vec<String> = env::args().collect();
 
         if args.len() > 2 {
@@ -54,6 +67,7 @@ impl Imperia {
         };
         self.run(&contents, path);
 
+        if self.had_runtime_error { exit(70); /* Sysexit code EX_SOFTWARE */ }
         if self.had_error { exit(65); /* Sysexit code EX_DATAERR */ }
     }
 
@@ -82,15 +96,47 @@ impl Imperia {
         self.sources.push(Arc::new(SourceFile::new(name, source)));
         let lexer: Lexer = Lexer::new(source.chars().collect(), name);
         let tokens: Vec<Token> = lexer.scan_tokens(self);
+        if self.had_error {
+            return;
+        }
 
-        for token in tokens {
-            println!("{:?}", token);
+        let mut parser: Parser = Parser::new(tokens);
+        let statements = match parser.parse(self) {
+            Ok(s) => s,
+            _ => {
+                self.had_error = true;
+                return;
+            }
+        };
+
+        for statement in statements {
+            println!("{:?}", statement);
         }
     }
 
     fn error(&mut self, line: u32, column: u32, message: &str) {
         self.report_at(line, Some(column), 1, message, None);
         self.had_error = true;
+    }
+
+    fn token_error(&mut self, token: Token, message: &str) {
+        let source = token.source().cloned();
+        self.report_at(token.line(), Some(token.column()), token.length(), message, source);
+        self.had_error = true;
+    }
+
+    fn runtime_error(&mut self, error: RuntimeError) {
+        let RuntimeError { name, message, .. } = error;
+        let source = name.source().cloned();
+        self.report_at(name.line(), Some(name.column()), name.length(), &message, source);
+        self.had_runtime_error = true;
+    }
+
+    fn type_error(&mut self, error: TypeError) {
+        let TypeError { name, message } = error;
+        let source = name.source().cloned();
+        self.report_at(name.line(), Some(name.column()), name.length(), &message, source);
+        self.had_runtime_error = true;
     }
 
     /// Prints an error diagnostic with its source line and a caret under the token.

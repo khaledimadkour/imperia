@@ -1,8 +1,11 @@
-use crate::datatype::{DataType, Path};
-use crate::expression::Expression;
-use crate::pattern::Pattern;
-use crate::token::Token;
 use std::sync::Arc;
+
+use crate::{
+    datatype::{DataType, Path},
+    expression::Expression,
+    pattern::Pattern,
+    token::Token
+};
 
 #[derive(PartialEq, Clone, Debug)]
 pub enum Statement {

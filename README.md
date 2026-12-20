@@ -83,8 +83,8 @@ Enum Flavour {
 Imperia is in early design and implementation. Here is the roadmap:
  
 - [x] Grammar designed
-- [ ] Lexer
-- [ ] Parser
+- [x] Lexer
+- [x] Parser
 - [ ] Type checker
 - [ ] Tree-walk interpreter
 - [ ] Standard library
