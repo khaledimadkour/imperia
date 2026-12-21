@@ -49,6 +49,7 @@ fn type_name(object: &Object) -> &'static str {
         Object::EnumType(_) => "Enum",
         Object::EnumConstructor(_, _) => "EnumConstructor",
         Object::EnumValue(_) => "EnumValue",
+        Object::Foreign(_) => "Foreign",
         Object::Void => "Void",
     }
 }
@@ -484,6 +485,25 @@ impl Module {
             callback: Rc::new(move |interpreter, arguments| {
                 function.invoke(interpreter, arguments)
             }),
+        });
+        self
+    }
+
+    pub fn raw_func<F>(
+        &mut self,
+        name: &str,
+        params: Vec<DataType>,
+        ret: DataType,
+        callback: F,
+    ) -> &mut Self
+    where
+        F: Fn(&mut Interpreter, Vec<Object>) -> Result<Object, String> + 'static,
+    {
+        self.functions.push(NativeFunction {
+            name: name.to_string(),
+            params,
+            ret,
+            callback: Rc::new(callback),
         });
         self
     }

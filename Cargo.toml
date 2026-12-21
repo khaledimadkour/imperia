@@ -1,0 +1,8 @@
+[workspace]
+members = ["iimper", "plugins/example"]
+default-members = ["iimper"]
+resolver = "3"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

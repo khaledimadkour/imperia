@@ -3,6 +3,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     fmt::{Debug, Display},
+    ops::Deref,
     rc::Rc,
 };
 
@@ -15,10 +16,32 @@ use crate::{
 
 #[derive(Clone)]
 pub struct NativeClass {
+    data: Rc<ClassData>,
+}
+
+pub struct ClassData {
     pub name: String,
     pub fields: Vec<String>,
     pub methods: HashMap<String, Function>,
     pub supertypes: Vec<NativeClass>,
+}
+
+impl NativeClass {
+    pub fn new(
+        name: String,
+        fields: Vec<String>,
+        methods: HashMap<String, Function>,
+        supertypes: Vec<NativeClass>,
+    ) -> Self {
+        Self {
+            data: Rc::new(ClassData {
+                name,
+                fields,
+                methods,
+                supertypes,
+            }),
+        }
+    }
 }
 
 impl NativeClass {
@@ -56,6 +79,14 @@ impl NativeClass {
             }
         }
         fields
+    }
+}
+
+impl Deref for NativeClass {
+    type Target = ClassData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
     }
 }
 

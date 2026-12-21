@@ -1,15 +1,16 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    ops::{Deref, DerefMut},
     rc::Rc,
 };
 
 use crate::{
-    Imperia,
     datatype::{DataType, Path, PrimitiveDataType},
+    diagnostics::Diagnostics,
     expression::{self, Expression, InterpolationPart},
     interpreter::Interpreter,
+    module_loader::ModuleId,
     pattern::Pattern,
     statement::{self, Function, FunctionSig, GenericParam, Param, Statement},
     token::{Object, Token},
@@ -130,7 +131,7 @@ struct ModuleExports {
     types: HashMap<String, TypeInfo>,
     aliases: HashMap<String, AliasInfo>,
     modules: HashMap<String, (Token, ModuleExports)>,
-    source: PathBuf,
+    source: Option<ModuleId>,
     all_names: HashSet<String>,
 }
 
@@ -177,13 +178,24 @@ struct CallableBodyContext<'a> {
     token: &'a Token,
 }
 
-pub struct Resolver<'a> {
-    imperia: &'a mut Imperia,
-    interpreter: &'a mut Interpreter,
-    scopes: Vec<HashMap<String, VarInfo>>,
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ResolverState {
     globals: HashMap<String, GlobalSymbol>,
     aliases: HashMap<String, AliasInfo>,
     types: HashMap<String, TypeInfo>,
+    modules: HashMap<String, (Token, ModuleExports)>,
+    module_sources: HashMap<String, ModuleId>,
+    module_exports_cache: Rc<RefCell<HashMap<ModuleId, ModuleExports>>>,
+    invoke_stack: Rc<RefCell<Vec<ModuleId>>>,
+    repl_scope: HashMap<String, VarInfo>,
+}
+
+pub(crate) struct Resolver<'a> {
+    diagnostics: &'a mut Diagnostics,
+    interpreter: &'a mut Interpreter,
+    state: &'a mut ResolverState,
+    is_repl: bool,
+    scopes: Vec<HashMap<String, VarInfo>>,
     current_function: FunctionType,
     current_class_name: Option<String>,
     current_type_kind: Option<TypeKind>,
@@ -197,21 +209,39 @@ pub struct Resolver<'a> {
     generic_bounds: HashMap<String, Vec<String>>,
     suppress_bounds: bool,
     inference_hint: Option<Ty>,
-    modules: HashMap<String, (Token, ModuleExports)>,
-    module_sources: HashMap<String, PathBuf>,
-    module_exports_cache: Rc<RefCell<HashMap<PathBuf, ModuleExports>>>,
-    invoke_stack: Rc<RefCell<Vec<PathBuf>>>,
+}
+
+impl Deref for Resolver<'_> {
+    type Target = ResolverState;
+
+    fn deref(&self) -> &Self::Target {
+        self.state
+    }
+}
+
+impl DerefMut for Resolver<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.state
+    }
 }
 
 impl<'a> Resolver<'a> {
-    pub fn new(imperia: &'a mut Imperia, interpreter: &'a mut Interpreter) -> Self {
+    pub fn new(
+        diagnostics: &'a mut Diagnostics,
+        interpreter: &'a mut Interpreter,
+        state: &'a mut ResolverState,
+        is_repl: bool,
+    ) -> Self {
         Self {
-            imperia,
+            diagnostics,
             interpreter,
-            scopes: vec![],
-            globals: HashMap::new(),
-            aliases: HashMap::new(),
-            types: HashMap::new(),
+            scopes: if is_repl {
+                vec![state.repl_scope.clone()]
+            } else {
+                vec![]
+            },
+            state,
+            is_repl,
             current_function: FunctionType::None,
             current_class_name: None,
             current_type_kind: None,
@@ -225,19 +255,20 @@ impl<'a> Resolver<'a> {
             generic_bounds: HashMap::new(),
             suppress_bounds: false,
             inference_hint: None,
-            modules: HashMap::new(),
-            module_sources: HashMap::new(),
-            module_exports_cache: Rc::new(RefCell::new(HashMap::new())),
-            invoke_stack: Rc::new(RefCell::new(vec![])),
         }
     }
 
-    pub fn resolve_statements(&mut self, statements: &Vec<Statement>) {
+    pub fn resolve_statements(&mut self, statements: &[Statement]) {
         self.predeclare(statements);
         self.validate_generics();
         self.check_inheritance_cycles();
         for statement in statements {
             self.resolve_statement(statement);
+        }
+        if self.is_repl
+            && let Some(scope) = self.scopes.first()
+        {
+            self.state.repl_scope.clone_from(scope);
         }
     }
 
@@ -246,7 +277,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn error(&mut self, token: &Token, message: impl AsRef<str>) {
-        self.imperia.token_error(token, message.as_ref());
+        self.diagnostics.token_error(token, message.as_ref());
     }
 
     fn begin_scope(&mut self) {
@@ -260,7 +291,7 @@ impl<'a> Resolver<'a> {
     fn declare_var(&mut self, name: &Token, ty: Ty) {
         if let Some(scope) = self.scopes.last_mut() {
             if scope.contains_key(name.lexeme()) {
-                self.imperia.token_error(
+                self.diagnostics.token_error(
                     name,
                     "Already a variable defined with this name in this scope.",
                 );
@@ -355,7 +386,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn add_type(&mut self, info: TypeInfo) {
-        if self.name_taken(&info.name) {
+        if self.name_taken(&info.name) && !self.is_repl {
             let token = info.token.clone();
             self.error(
                 &token,
@@ -367,7 +398,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn add_alias(&mut self, info: AliasInfo, name: &Token) {
-        if self.name_taken(name.lexeme()) {
+        if self.name_taken(name.lexeme()) && !self.is_repl {
             self.error(
                 name,
                 format!(
@@ -381,7 +412,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn add_global(&mut self, name: &Token, symbol: GlobalSymbol) {
-        if self.name_taken(name.lexeme()) {
+        if self.name_taken(name.lexeme()) && !self.is_repl {
             self.error(
                 name,
                 format!(
@@ -1034,8 +1065,8 @@ impl<'a> Resolver<'a> {
     }
 
     fn module_equivalent(&self, left: &str, right: &str) -> bool {
-        let qualify = |name: &str| -> Option<(PathBuf, String)> {
-            let mut best: Option<(usize, PathBuf, String)> = None;
+        let qualify = |name: &str| -> Option<(ModuleId, String)> {
+            let mut best: Option<(usize, ModuleId, String)> = None;
             for (key, source) in &self.module_sources {
                 if name.len() > key.len()
                     && name.starts_with(key.as_str())
@@ -4962,7 +4993,7 @@ impl<'a> Resolver<'a> {
             .first()
             .cloned()
             .unwrap_or_else(Self::synthetic_token);
-        let Some(path) = self.interpreter.find_library(&statement.path.segments) else {
+        let Some(module_id) = self.interpreter.find_library(&statement.path.segments) else {
             self.error(&path_token, format!("Cannot find library '{}'.", display));
             return None;
         };
@@ -4970,34 +5001,33 @@ impl<'a> Resolver<'a> {
             .invoke_stack
             .borrow()
             .iter()
-            .any(|pending| pending == &path)
+            .any(|pending| pending == &module_id)
         {
             self.error(&path_token, format!("Cyclic invoke of '{}'.", display));
             return None;
         }
-        if let Some(exports) = self.module_exports_cache.borrow().get(&path) {
+        if let Some(exports) = self.module_exports_cache.borrow().get(&module_id) {
             return Some(exports.clone());
         }
-        let source_name = path.display().to_string();
-        let source_text = self.interpreter.module_source(&path).unwrap_or_default();
-        self.imperia.push_source(source_name, source_text);
-        let ast = self.interpreter.module_ast(&path, self.imperia);
+        let ast = self.interpreter.module_ast(&module_id, self.diagnostics);
         let Some(ast) = ast else {
-            self.imperia.pop_source();
             self.error(&path_token, format!("Cannot load library '{}'.", display));
             return None;
         };
-        self.invoke_stack.borrow_mut().push(path.clone());
-        let mut child = Resolver::new(self.imperia, self.interpreter);
-        child.invoke_stack = Rc::clone(&self.invoke_stack);
-        child.module_exports_cache = Rc::clone(&self.module_exports_cache);
+        self.invoke_stack.borrow_mut().push(module_id.clone());
+        let invoke_stack = Rc::clone(&self.invoke_stack);
+        let module_exports_cache = Rc::clone(&self.module_exports_cache);
+        let mut child_state = ResolverState::default();
+        let mut child = Resolver::new(self.diagnostics, self.interpreter, &mut child_state, false);
+        child.invoke_stack = invoke_stack;
+        child.module_exports_cache = module_exports_cache;
         let mut exports = child.resolve_module_program(&ast);
-        exports.source = path.clone();
+        drop(child);
+        exports.source = Some(module_id.clone());
         self.invoke_stack.borrow_mut().pop();
         self.module_exports_cache
             .borrow_mut()
-            .insert(path, exports.clone());
-        self.imperia.pop_source();
+            .insert(module_id, exports.clone());
         Some(exports)
     }
 
@@ -5115,7 +5145,7 @@ impl<'a> Resolver<'a> {
             types,
             aliases,
             modules,
-            source: PathBuf::new(),
+            source: None,
             all_names,
         }
     }
@@ -5270,8 +5300,10 @@ impl<'a> Resolver<'a> {
             });
         }
         let module_token = prefix.last().cloned().unwrap_or_else(Self::synthetic_token);
-        self.module_sources
-            .insert(module_key.clone(), exports.source.clone());
+        if let Some(source) = &exports.source {
+            self.module_sources
+                .insert(module_key.clone(), source.clone());
+        }
         self.types.insert(
             module_key.clone(),
             TypeInfo {

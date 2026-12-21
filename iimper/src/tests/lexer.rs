@@ -1,11 +1,12 @@
 use super::*;
+use crate::diagnostics::Diagnostics;
 use crate::token_type::TokenType;
 
 fn scan(source: &str) -> (Vec<Token>, bool) {
-    let mut imperia = Imperia::new(false);
-    let lexer = Lexer::new(source.chars().collect(), "<test>");
-    let tokens = lexer.scan_tokens(&mut imperia);
-    (tokens, imperia.had_error())
+    let mut diagnostics = Diagnostics::default();
+    let lexer = Lexer::new(source, "<test>");
+    let tokens = lexer.scan_tokens(&mut diagnostics);
+    (tokens, !diagnostics.is_empty())
 }
 
 fn types_of(tokens: &[Token]) -> Vec<TokenType> {
@@ -98,6 +99,20 @@ fn keyword_vs_identifier() {
 }
 
 #[test]
+fn identifiers_share_symbols_across_sources_in_a_session() {
+    let interner = crate::interner::Interner::shared();
+    let mut diagnostics = Diagnostics::default();
+    let first =
+        Lexer::with_interner("shared", "<first>", interner.clone()).scan_tokens(&mut diagnostics);
+    let second =
+        Lexer::with_interner("shared other", "<second>", interner).scan_tokens(&mut diagnostics);
+
+    assert_eq!(first[0].symbol(), second[0].symbol());
+    assert_ne!(second[0].symbol(), second[1].symbol());
+    assert!(first[0].symbol().is_some());
+}
+
+#[test]
 fn char_type_keyword_vs_char_literal() {
     let (tokens, _) = scan("Char 'x'");
     let ts = types_of(&tokens);
@@ -169,10 +184,12 @@ fn unicode_token_spans_use_utf8_byte_offsets() {
     assert_eq!(tokens[0].offset(), 0);
     assert_eq!(tokens[0].length(), 3);
     assert_eq!(tokens[1].offset(), 4);
+    assert_eq!(tokens[1].column(), 4);
     assert_eq!(tokens[2].offset(), 6);
 
     let (template_tokens, _) = scan("`é${x}`");
     assert_eq!(template_tokens[1].offset(), 1);
+    assert_eq!(template_tokens[2].column(), 3);
     assert_eq!(template_tokens[1].length(), 2);
     assert_eq!(template_tokens[2].offset(), 3);
 }

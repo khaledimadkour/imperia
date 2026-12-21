@@ -1,8 +1,10 @@
 use super::*;
 use crate::{
+    datatype::{DataType, PrimitiveDataType},
     expression::{BinaryExpr, LiteralExpr, LogicalExpr, UnaryExpr, VariableExpr},
     statement::{Assign, Block, Let},
 };
+use ordered_float::OrderedFloat;
 use std::rc::Rc;
 
 fn token(token_type: TokenType, lexeme: &str) -> Token {
@@ -107,9 +109,33 @@ fn block_scope_does_not_leak_locals() {
 
 #[test]
 fn truthiness_matches_language_rules() {
-    assert!(!Interpreter::is_truthy(&Object::Void));
-    assert!(!Interpreter::is_truthy(&Object::Integer(0)));
-    assert!(Interpreter::is_truthy(&Object::Integer(1)));
-    assert!(!Interpreter::is_truthy(&Object::Boolean(false)));
-    assert!(Interpreter::is_truthy(&Object::Boolean(true)));
+    assert!(!Object::Void.is_truthy());
+    assert!(!Object::Integer(0).is_truthy());
+    assert!(Object::Integer(1).is_truthy());
+    assert!(!Object::Boolean(false).is_truthy());
+    assert!(Object::Boolean(true).is_truthy());
+}
+
+#[test]
+fn object_cast_converts_array_elements() {
+    let interpreter = Interpreter::new(false);
+    let int = DataType::Primitive(token(TokenType::Int, "Int"), PrimitiveDataType::Int);
+    let array_of_ints = DataType::Array(token(TokenType::LeftBracket, "["), Box::new(int));
+    let value = Object::array(vec![
+        Object::Float(OrderedFloat(2.8)),
+        Object::Float(OrderedFloat(-1.2)),
+    ]);
+
+    let result = Object::cast(
+        value,
+        &array_of_ints,
+        &token(TokenType::As, "As"),
+        &interpreter,
+    )
+    .unwrap();
+
+    assert_eq!(
+        result,
+        Object::array(vec![Object::Integer(2), Object::Integer(-2)])
+    );
 }

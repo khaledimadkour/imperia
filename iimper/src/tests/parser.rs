@@ -1,17 +1,18 @@
 use super::*;
+use crate::diagnostics::Diagnostics;
 use crate::lexer::Lexer;
 
 fn parse_source(source: &str) -> (Result<Vec<Statement>, ParseError>, bool) {
-    let mut imperia = Imperia::new(false);
-    let lexer = Lexer::new(source.chars().collect(), "<test>");
-    let tokens = lexer.scan_tokens(&mut imperia);
-    if imperia.had_error() {
+    let mut diagnostics = Diagnostics::default();
+    let lexer = Lexer::new(source, "<test>");
+    let tokens = lexer.scan_tokens(&mut diagnostics);
+    if !diagnostics.is_empty() {
         return (Err(ParseError::new(None, "Lexer error.")), true);
     }
 
     let mut parser = Parser::new(tokens);
-    let result = parser.parse(&mut imperia);
-    (result, imperia.had_error())
+    let result = parser.parse(&mut diagnostics, false);
+    (result, !diagnostics.is_empty())
 }
 
 fn unwrap_parse(source: &str) -> Vec<Statement> {

@@ -1,12 +1,15 @@
 mod callable;
 mod class;
 mod datatype;
+mod diagnostics;
 mod environment;
 mod error;
 mod expression;
 mod function;
+mod interner;
 mod interpreter;
 mod lexer;
+mod module_loader;
 mod native;
 mod parser;
 mod pattern;
@@ -15,17 +18,26 @@ mod statement;
 mod token;
 mod token_type;
 
+pub use class::{
+    ClassData, NativeClass, NativeClass as Class, NativeInstance, NativeInstance as Instance,
+};
+pub use datatype::{DataType, Path as TypePath, PrimitiveDataType};
+pub use environment::Env as Environment;
+pub use error::{ControlFlowSignal, Diagnostic, ExecOutcome, ParseError, RuntimeError, TypeError};
+pub use function::{BoundMethod, Function};
+pub use interner::Symbol;
 pub use interpreter::Interpreter;
-pub use native::{Module, NativeFunction};
-pub use token::{Object, Token};
+pub use module_loader::{ModuleId, ModuleLoader};
+pub use native::{FromObject, IntoObject, Module, NativeFunction};
+pub use token::{ForeignValue, Object, Object as Value, Token};
 
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    error::{Diagnostic, ExecOutcome, RuntimeError, TypeError},
+    diagnostics::{DiagnosticKind, Diagnostics},
     lexer::Lexer,
     parser::Parser,
-    resolver::Resolver,
+    resolver::{Resolver, ResolverState},
     token::SourceFile,
 };
 
@@ -34,8 +46,8 @@ pub struct Imperia {
     had_error: bool,
     had_runtime_error: bool,
     script_dir: Option<PathBuf>,
-    sources: Vec<Arc<SourceFile>>,
     interpreter: Option<Interpreter>,
+    resolver_state: ResolverState,
 }
 
 impl Imperia {
@@ -45,8 +57,8 @@ impl Imperia {
             had_error: false,
             had_runtime_error: false,
             script_dir: None,
-            sources: vec![],
             interpreter: Some(Interpreter::new(is_repl)),
+            resolver_state: ResolverState::default(),
         }
     }
 
@@ -86,87 +98,69 @@ impl Imperia {
     }
 
     fn run_with_interpreter(&mut self, source: &str, name: &str, interpreter: &mut Interpreter) {
-        self.sources.clear();
-        self.sources.push(Arc::new(SourceFile::new(name, source)));
-        let lexer: Lexer = Lexer::new(source.chars().collect(), name);
-        let tokens: Vec<Token> = lexer.scan_tokens(self);
-        if self.had_error {
+        let mut diagnostics = Diagnostics::default();
+        let lexer: Lexer = Lexer::with_interner(source, name, interpreter.interner());
+        let tokens = lexer.scan_tokens(&mut diagnostics);
+        if !diagnostics.is_empty() {
+            self.render_diagnostics(&mut diagnostics);
             return;
         }
         let mut parser: Parser = Parser::new(tokens);
-        let statements = match parser.parse(self) {
+        let statements = match parser.parse(&mut diagnostics, self.is_repl) {
             Ok(s) => s,
             _ => {
-                self.had_error = true;
+                self.render_diagnostics(&mut diagnostics);
                 return;
             }
         };
         if let Some(directory) = &self.script_dir {
             interpreter.add_library_root(directory.clone());
         }
-        let mut resolver: Resolver = Resolver::new(self, interpreter);
+        let mut resolver_state = if self.is_repl {
+            self.resolver_state.clone()
+        } else {
+            ResolverState::default()
+        };
+        let mut resolver: Resolver = Resolver::new(
+            &mut diagnostics,
+            interpreter,
+            &mut resolver_state,
+            self.is_repl,
+        );
         resolver.resolve_statements(&statements);
-        if self.had_error {
+        drop(resolver);
+        if !diagnostics.is_empty() {
+            self.render_diagnostics(&mut diagnostics);
             return;
         }
-        if let Err(error) = interpreter.interpret(self, statements) {
+        if self.is_repl {
+            self.resolver_state = resolver_state;
+        }
+        if let Err(error) = interpreter.interpret(statements) {
             match error {
-                ExecOutcome::Diagnostic(Diagnostic::Runtime(e)) => self.runtime_error(e),
-                ExecOutcome::Diagnostic(Diagnostic::Type(e)) => self.type_error(e),
-                ExecOutcome::Diagnostic(Diagnostic::Parse(_)) | ExecOutcome::ControlFlow(_) => (),
+                ExecOutcome::Diagnostic(Diagnostic::Runtime(e)) => diagnostics.runtime_error(e),
+                ExecOutcome::Diagnostic(Diagnostic::Type(e)) => diagnostics.type_error(e),
+                ExecOutcome::Diagnostic(Diagnostic::Parse(e)) => diagnostics.parse_error(e),
+                ExecOutcome::ControlFlow(_) => (),
             }
         }
+        self.render_diagnostics(&mut diagnostics);
     }
 
-    pub fn push_source(&mut self, name: impl Into<String>, text: impl Into<String>) {
-        self.sources.push(Arc::new(SourceFile::new(name, text)));
-    }
-
-    pub fn pop_source(&mut self) {
-        if self.sources.len() > 1 {
-            self.sources.pop();
+    fn render_diagnostics(&mut self, diagnostics: &mut Diagnostics) {
+        for diagnostic in diagnostics.drain() {
+            match diagnostic.kind {
+                DiagnosticKind::Compile => self.had_error = true,
+                DiagnosticKind::Runtime => self.had_runtime_error = true,
+            }
+            self.report_at(
+                diagnostic.line,
+                diagnostic.column,
+                diagnostic.length,
+                &diagnostic.message,
+                diagnostic.source,
+            );
         }
-    }
-
-    fn error(&mut self, line: u32, column: u32, message: &str) {
-        self.report_at(line, Some(column), 1, message, None);
-        self.had_error = true;
-    }
-
-    fn token_error(&mut self, token: &Token, message: &str) {
-        let source = token.source().cloned();
-        self.report_at(
-            token.line(),
-            Some(token.column()),
-            token.length(),
-            message,
-            source,
-        );
-        self.had_error = true;
-    }
-
-    fn runtime_error(&mut self, error: RuntimeError) {
-        let RuntimeError { name, message, .. } = error;
-        self.report_at(
-            name.line,
-            Some(name.column),
-            name.length,
-            &message,
-            name.source,
-        );
-        self.had_runtime_error = true;
-    }
-
-    fn type_error(&mut self, error: TypeError) {
-        let TypeError { name, message } = error;
-        self.report_at(
-            name.line,
-            Some(name.column),
-            name.length,
-            &message,
-            name.source,
-        );
-        self.had_runtime_error = true;
     }
 
     /// Prints an error diagnostic with its source line and a caret under the token.
@@ -187,7 +181,6 @@ impl Imperia {
 
         eprintln!("{}{}error{}: {}", bold, red, reset, message);
 
-        let source = source.or_else(|| self.sources.last().cloned());
         let name = source
             .as_ref()
             .map(|source| source.name.clone())

@@ -1,4 +1,4 @@
-use std::{any::Any, fmt::Debug, fmt::Display};
+use std::{any::Any, fmt::Debug, fmt::Display, ops::Deref, rc::Rc};
 
 use crate::{
     callable::Callable,
@@ -13,19 +13,23 @@ use crate::{
 
 #[derive(Clone)]
 pub struct Function {
-    pub declaration: statement::Function,
+    data: Rc<FunctionData>,
     pub closure: Env,
-    pub is_initializer: bool,
+}
+
+pub struct FunctionData {
+    declaration: Rc<statement::Function>,
+    is_initializer: bool,
 }
 
 impl Function {
-    pub fn bind(&self, instance: NativeInstance) -> Self {
-        let environment = Env::new(Some(self.closure.clone()));
-        environment.define("Self".to_string(), Object::Instance(Box::new(instance)));
-        Function {
-            declaration: self.declaration.clone(),
-            closure: environment,
-            is_initializer: self.is_initializer,
+    pub fn new(declaration: Rc<statement::Function>, closure: Env, is_initializer: bool) -> Self {
+        Self {
+            data: Rc::new(FunctionData {
+                declaration,
+                is_initializer,
+            }),
+            closure,
         }
     }
 
@@ -33,31 +37,26 @@ impl Function {
         matches!(param.datatype, DataType::SelfType(_)) || param.name.lexeme() == "Self"
     }
 
-    fn bound_self(&self) -> Result<Object, Diagnostic> {
-        self.closure.get("Self").ok_or_else(|| {
-            Diagnostic::Runtime(RuntimeError::new(
-                self.declaration.name.clone(),
-                "Undefined 'Self'.",
-            ))
-        })
-    }
-}
-
-impl Callable for Function {
-    fn arity(&self) -> usize {
-        self.declaration
-            .params
-            .iter()
-            .filter(|param| !Self::is_self_param(param))
-            .count()
+    pub fn bind(&self, receiver: NativeInstance) -> BoundMethod {
+        BoundMethod {
+            receiver,
+            method: self.clone(),
+        }
     }
 
-    fn call(
+    fn call_with_receiver(
         &self,
         interpreter: &mut crate::interpreter::Interpreter,
-        arguments: Vec<crate::token::Object>,
-    ) -> Result<crate::token::Object, ExecOutcome> {
-        let environment: Env = Env::new(Some(self.closure.clone()));
+        arguments: Vec<Object>,
+        receiver: Option<&NativeInstance>,
+    ) -> Result<Object, ExecOutcome> {
+        let environment: Env = Env::new(self.closure.clone());
+        if let Some(receiver) = receiver {
+            environment.define(
+                "Self".to_string(),
+                Object::Instance(Box::new(receiver.clone())),
+            );
+        }
         let mut argument_index = 0;
         for param in &self.declaration.params {
             if Self::is_self_param(param) {
@@ -106,10 +105,81 @@ impl Callable for Function {
             Err(error) => return Err(error),
         };
         if self.is_initializer {
-            self.bound_self().map_err(Into::into)
+            receiver
+                .cloned()
+                .map(|receiver| Object::Instance(Box::new(receiver)))
+                .ok_or_else(|| {
+                    Diagnostic::Runtime(RuntimeError::new(
+                        self.declaration.name.clone(),
+                        "Initializer called without a receiver.",
+                    ))
+                    .into()
+                })
         } else {
             Ok(value)
         }
+    }
+}
+
+impl Deref for Function {
+    type Target = FunctionData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+pub struct BoundMethod {
+    receiver: NativeInstance,
+    method: Function,
+}
+
+impl Callable for BoundMethod {
+    fn arity(&self) -> usize {
+        self.method.arity()
+    }
+
+    fn call(
+        &self,
+        interpreter: &mut crate::interpreter::Interpreter,
+        arguments: Vec<Object>,
+    ) -> Result<Object, ExecOutcome> {
+        self.method
+            .call_with_receiver(interpreter, arguments, Some(&self.receiver))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl Debug for BoundMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<bound {}>", self.method.declaration.name.lexeme())
+    }
+}
+
+impl Display for BoundMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<bound {}>", self.method.declaration.name.lexeme())
+    }
+}
+
+impl Callable for Function {
+    fn arity(&self) -> usize {
+        self.declaration
+            .params
+            .iter()
+            .filter(|param| !Self::is_self_param(param))
+            .count()
+    }
+
+    fn call(
+        &self,
+        interpreter: &mut crate::interpreter::Interpreter,
+        arguments: Vec<crate::token::Object>,
+    ) -> Result<crate::token::Object, ExecOutcome> {
+        self.call_with_receiver(interpreter, arguments, None)
     }
 
     fn as_any(&self) -> &dyn Any {

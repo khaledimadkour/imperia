@@ -1,8 +1,8 @@
 use std::{rc::Rc, vec};
 
 use crate::{
-    Imperia,
     datatype::{DataType, Path},
+    diagnostics::Diagnostics,
     error::ParseError,
     expression::{
         ArrayExpr, BinaryExpr, CallExpr, CastExpr, CommaExpr, Expression, FieldInit, GetExpr,
@@ -39,102 +39,127 @@ impl Parser {
         }
     }
 
-    pub fn parse(&mut self, imperia: &mut Imperia) -> Result<Vec<Statement>, ParseError> {
-        let mut statements: Vec<Statement> = vec![self.script_declaration(imperia)?];
+    pub fn parse(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+        is_repl: bool,
+    ) -> Result<Vec<Statement>, ParseError> {
+        let has_script_header = matches!(
+            self.peek().token_type(),
+            TokenType::Program | TokenType::Library
+        );
+        let mut statements = if is_repl && !has_script_header {
+            vec![]
+        } else {
+            vec![self.script_declaration(diagnostics)?]
+        };
         while !self.is_at_end() {
-            statements.push(self.globals(imperia)?);
+            statements.push(if is_repl {
+                self.statement(diagnostics)?
+            } else {
+                self.globals(diagnostics)?
+            });
         }
 
         Ok(statements)
     }
 
-    fn script_declaration(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn script_declaration(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Statement, ParseError> {
         match self.peek().token_type() {
             TokenType::Program => {
-                self.consume(imperia, TokenType::Program, "Expect Program keyword.")?;
-                let id =
-                    self.consume(imperia, TokenType::Identifier, "Expect program identifier.")?;
+                self.consume(diagnostics, TokenType::Program, "Expect Program keyword.")?;
+                let id = self.consume(
+                    diagnostics,
+                    TokenType::Identifier,
+                    "Expect program identifier.",
+                )?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Semicolon,
                     "Expect ';' after script declaration.",
                 )?;
                 Ok(Statement::Program(id))
             }
             TokenType::Library => {
-                self.consume(imperia, TokenType::Library, "Expect Library keyword.")?;
-                let id =
-                    self.consume(imperia, TokenType::Identifier, "Expect library identifier.")?;
+                self.consume(diagnostics, TokenType::Library, "Expect Library keyword.")?;
+                let id = self.consume(
+                    diagnostics,
+                    TokenType::Identifier,
+                    "Expect library identifier.",
+                )?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Semicolon,
                     "Expect ';' after script declaration.",
                 )?;
                 Ok(Statement::Library(id))
             }
             _ => Err(Self::error(
-                imperia,
+                diagnostics,
                 self.previous(),
                 "Expect script declaration.",
             )),
         }
     }
 
-    fn error(imperia: &mut Imperia, token: &Token, message: &str) -> ParseError {
-        imperia.token_error(token, message);
+    fn error(diagnostics: &mut Diagnostics, token: &Token, message: &str) -> ParseError {
+        diagnostics.token_error(token, message);
         ParseError::new(Some(token.clone()), message)
     }
 
-    fn expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        self.comma_expression(imperia)
+    fn expression(&mut self, diagnostics: &mut Diagnostics) -> Result<Expression, ParseError> {
+        self.comma_expression(diagnostics)
     }
 
-    fn statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         if self.check(TokenType::LeftBrace) {
-            return self.block_statement(imperia);
+            return self.block_statement(diagnostics);
         }
         if self.match_next(&[TokenType::Let]) {
-            return self.let_statement(imperia);
+            return self.let_statement(diagnostics);
         }
         if self.match_next(&[TokenType::Proclaim]) {
-            return self.proclaim_statement(imperia);
+            return self.proclaim_statement(diagnostics);
         }
         if self.match_next(&[TokenType::If]) {
-            return self.if_statement(imperia);
+            return self.if_statement(diagnostics);
         }
         if self.match_next(&[TokenType::Case]) {
-            return self.case_statement(imperia);
+            return self.case_statement(diagnostics);
         }
         if self.match_next(&[TokenType::For]) {
-            return self.for_statement(imperia);
+            return self.for_statement(diagnostics);
         }
         if self.match_next(&[TokenType::While]) {
-            return self.while_statement(imperia);
+            return self.while_statement(diagnostics);
         }
         if self.match_next(&[TokenType::Do]) {
-            return self.do_statement(imperia);
+            return self.do_statement(diagnostics);
         }
         if self.match_next(&[TokenType::Try]) {
-            return self.try_statement(imperia);
+            return self.try_statement(diagnostics);
         }
         if self.check(TokenType::Return) {
-            return self.return_statement(imperia);
+            return self.return_statement(diagnostics);
         }
         if self.match_next(&[TokenType::Continue]) {
             let keyword = self.previous().clone();
-            return self.continue_statement(&keyword, imperia);
+            return self.continue_statement(&keyword, diagnostics);
         }
         if self.match_next(&[TokenType::Break]) {
             let keyword = self.previous().clone();
-            return self.break_statement(&keyword, imperia);
+            return self.break_statement(&keyword, diagnostics);
         }
         if self.check(TokenType::Raise) {
-            return self.raise_statement(imperia);
+            return self.raise_statement(diagnostics);
         }
         if self.starts_global() {
-            return self.globals(imperia);
+            return self.globals(diagnostics);
         }
-        let expression = Rc::new(self.expression(imperia)?);
+        let expression = Rc::new(self.expression(diagnostics)?);
         if self.check_many(&[
             TokenType::Equal,
             TokenType::PlusEqual,
@@ -149,9 +174,9 @@ impl Parser {
             TokenType::AmpersandEqual,
             TokenType::StarStarEqual,
         ]) {
-            return self.assignment_statement(expression, imperia);
+            return self.assignment_statement(expression, diagnostics);
         }
-        self.expression_statement(expression, imperia)
+        self.expression_statement(expression, diagnostics)
     }
 
     fn starts_global(&self) -> bool {
@@ -175,7 +200,7 @@ impl Parser {
         }
     }
 
-    fn globals(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn globals(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         let visibility_modifier = if self.match_next(&[TokenType::Public, TokenType::Private]) {
             Some(self.previous().clone())
         } else {
@@ -185,14 +210,14 @@ impl Parser {
         match self.peek().token_type() {
             TokenType::Invoke => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Invoke,
                     "Expect Invoke keyword in Invokation statement.",
                 )?;
-                let path = self.path(imperia)?;
+                let path = self.path(diagnostics)?;
                 let alias = if self.match_next(&[TokenType::As]) {
                     Some(self.consume(
-                        imperia,
+                        diagnostics,
                         TokenType::Identifier,
                         "Expect alias name for Invokation after As keyword.",
                     )?)
@@ -200,37 +225,37 @@ impl Parser {
                     None
                 };
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Semicolon,
                     "Expect ';' after Invokation.",
                 )?;
                 Ok(Statement::Invoke(Invoke { path, alias }))
             }
-            TokenType::Func => self.function_declaration(visibility_modifier, None, imperia),
+            TokenType::Func => self.function_declaration(visibility_modifier, None, diagnostics),
             TokenType::Pure | TokenType::Impure => {
                 let purity = self.advance();
-                self.function_declaration(visibility_modifier, Some(purity), imperia)
+                self.function_declaration(visibility_modifier, Some(purity), diagnostics)
             }
             TokenType::Class => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Class,
                     "Expect Class keyword in Class declaration.",
                 )?;
                 let name = self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Identifier,
                     "Expect identifier after Class declaration.",
                 )?;
                 let generics = if self.check(TokenType::Lesser) {
-                    self.generic_params(imperia)?
+                    self.generic_params(diagnostics)?
                 } else {
                     vec![]
                 };
                 let inherits = if self.match_next(&[TokenType::Colon]) {
                     let mut datatypes = vec![];
                     loop {
-                        datatypes.push(self.datatype(imperia)?);
+                        datatypes.push(self.datatype(diagnostics)?);
                         if !self.match_next(&[TokenType::Comma]) {
                             break;
                         }
@@ -240,18 +265,18 @@ impl Parser {
                     vec![]
                 };
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftParen,
                     "Expect '(' before field declaration.",
                 )?;
-                let fields = self.field_declaration(imperia)?;
+                let fields = self.field_declaration(diagnostics)?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightParen,
                     "Expect ')' after field declaration.",
                 )?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftBrace,
                     "Expect '{' before method declaration.",
                 )?;
@@ -262,10 +287,10 @@ impl Parser {
                     || self.check(TokenType::Pure)
                     || self.check(TokenType::Impure)
                 {
-                    methods.push(self.method_declaration(imperia)?)
+                    methods.push(self.method_declaration(diagnostics)?)
                 }
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightBrace,
                     "Expect '}' after method declaration.",
                 )?;
@@ -280,24 +305,24 @@ impl Parser {
             }
             TokenType::Trait => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Trait,
                     "Expect Trait keyword in Trait declaration.",
                 )?;
                 let name = self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Identifier,
                     "Expect identifier after Trait declaration.",
                 )?;
                 let generics = if self.check(TokenType::Lesser) {
-                    self.generic_params(imperia)?
+                    self.generic_params(diagnostics)?
                 } else {
                     vec![]
                 };
                 let inherits = if self.match_next(&[TokenType::Colon]) {
                     let mut datatypes = vec![];
                     loop {
-                        datatypes.push(self.datatype(imperia)?);
+                        datatypes.push(self.datatype(diagnostics)?);
                         if !self.match_next(&[TokenType::Comma]) {
                             break;
                         }
@@ -307,7 +332,7 @@ impl Parser {
                     vec![]
                 };
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftBrace,
                     "Expect '{' before method declaration.",
                 )?;
@@ -318,10 +343,10 @@ impl Parser {
                     || self.check(TokenType::Pure)
                     || self.check(TokenType::Impure)
                 {
-                    methods.push(self.trait_member(imperia)?);
+                    methods.push(self.trait_member(diagnostics)?);
                 }
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightBrace,
                     "Expect '}' after method declaration.",
                 )?;
@@ -335,28 +360,28 @@ impl Parser {
             }
             TokenType::Struct => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Struct,
                     "Expect Struct keyword in Struct declaration.",
                 )?;
                 let name = self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Identifier,
                     "Expect identifier after Struct declaration.",
                 )?;
                 let generics = if self.check(TokenType::Lesser) {
-                    self.generic_params(imperia)?
+                    self.generic_params(diagnostics)?
                 } else {
                     vec![]
                 };
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftBrace,
                     "Expect '{' before method declaration.",
                 )?;
-                let fields = self.field_declaration(imperia)?;
+                let fields = self.field_declaration(diagnostics)?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightBrace,
                     "Expect '}' after method declaration.",
                 )?;
@@ -369,34 +394,34 @@ impl Parser {
             }
             TokenType::Enum => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Enum,
                     "Expect Invoke keyword in Enum declaration.",
                 )?;
                 let name = self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Identifier,
                     "Expect identifier after Enum declaration.",
                 )?;
                 let generics = if self.check(TokenType::Lesser) {
-                    self.generic_params(imperia)?
+                    self.generic_params(diagnostics)?
                 } else {
                     vec![]
                 };
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftBrace,
                     "Expect '{' before enum variants.",
                 )?;
                 let mut variants = vec![];
                 loop {
-                    variants.push(self.enum_variant(imperia)?);
+                    variants.push(self.enum_variant(diagnostics)?);
                     if !self.match_next(&[TokenType::Comma]) {
                         break;
                     }
                 }
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightBrace,
                     "Expect '}' after enum variants.",
                 )?;
@@ -409,28 +434,28 @@ impl Parser {
             }
             TokenType::Alias => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Alias,
                     "Expect Alias keyword in Alias statement.",
                 )?;
                 let name = self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Identifier,
                     "Expect identifier after Alias declaration.",
                 )?;
                 let generics = if self.check(TokenType::Lesser) {
-                    self.generic_params(imperia)?
+                    self.generic_params(diagnostics)?
                 } else {
                     vec![]
                 };
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Equal,
                     "Expect '=' before Alias initialization.",
                 )?;
-                let datatype = self.datatype(imperia)?;
+                let datatype = self.datatype(diagnostics)?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Semicolon,
                     "Expect ';' after Alias statement.",
                 )?;
@@ -443,25 +468,25 @@ impl Parser {
             }
             TokenType::Const => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Const,
                     "Expect Const keyword in Constant declaration.",
                 )?;
                 let name = self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Identifier,
                     "Expect identifier after Constant declaration.",
                 )?;
-                self.consume(imperia, TokenType::Colon, "Expect ':' before datatype.")?;
-                let datatype = self.datatype(imperia)?;
+                self.consume(diagnostics, TokenType::Colon, "Expect ':' before datatype.")?;
+                let datatype = self.datatype(diagnostics)?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Equal,
                     "Expect '=' before Constant initialization.",
                 )?;
-                let value = Rc::new(self.ternary_expression(imperia)?);
+                let value = Rc::new(self.ternary_expression(diagnostics)?);
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Semicolon,
                     "Expect ';' after Constant initialization statement.",
                 )?;
@@ -473,23 +498,23 @@ impl Parser {
                 }))
             }
             _ => Err(Self::error(
-                imperia,
+                diagnostics,
                 self.previous(),
                 "Expect global statement.",
             )),
         }
     }
 
-    fn enum_variant(&mut self, imperia: &mut Imperia) -> Result<EnumVariant, ParseError> {
+    fn enum_variant(&mut self, diagnostics: &mut Diagnostics) -> Result<EnumVariant, ParseError> {
         let name = self.consume(
-            imperia,
+            diagnostics,
             TokenType::Identifier,
             "Expect identifier after Variant declaration.",
         )?;
         Ok(match self.peek().token_type() {
             TokenType::Colon => {
-                self.consume(imperia, TokenType::Colon, "Expect ':' before datatype.")?;
-                let datatype = self.datatype(imperia)?;
+                self.consume(diagnostics, TokenType::Colon, "Expect ':' before datatype.")?;
+                let datatype = self.datatype(diagnostics)?;
                 EnumVariant {
                     name,
                     fields: vec![datatype],
@@ -497,19 +522,19 @@ impl Parser {
             }
             TokenType::LeftParen => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftParen,
                     "Expect '(' before datatype(s).",
                 )?;
                 let mut datatypes = vec![];
                 loop {
-                    datatypes.push(self.datatype(imperia)?);
+                    datatypes.push(self.datatype(diagnostics)?);
                     if !self.match_next(&[TokenType::Comma]) {
                         break;
                     }
                 }
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightParen,
                     "Expect ')' after datatype(s).",
                 )?;
@@ -525,7 +550,10 @@ impl Parser {
         })
     }
 
-    fn field_declaration(&mut self, imperia: &mut Imperia) -> Result<Vec<Field>, ParseError> {
+    fn field_declaration(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Vec<Field>, ParseError> {
         let mut fields = vec![];
         loop {
             let visibility_modifier = if self.match_next(&[TokenType::Public, TokenType::Private]) {
@@ -537,12 +565,12 @@ impl Parser {
                 break;
             }
             let name = self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Identifier,
                 "Expect identifier after Field declaration.",
             )?;
-            self.consume(imperia, TokenType::Colon, "Expect ':' before datatype.")?;
-            let datatype = self.datatype(imperia)?;
+            self.consume(diagnostics, TokenType::Colon, "Expect ':' before datatype.")?;
+            let datatype = self.datatype(diagnostics)?;
             fields.push(Field {
                 visibility: visibility_modifier,
                 name,
@@ -555,7 +583,10 @@ impl Parser {
         Ok(fields)
     }
 
-    fn method_declaration(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn method_declaration(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Statement, ParseError> {
         let visibility = if self.match_next(&[TokenType::Public, TokenType::Private]) {
             Some(self.previous().clone())
         } else {
@@ -566,10 +597,10 @@ impl Parser {
         } else {
             None
         };
-        self.function_declaration(visibility, purity, imperia)
+        self.function_declaration(visibility, purity, diagnostics)
     }
 
-    fn trait_member(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn trait_member(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         let visibility = if self.match_next(&[TokenType::Public, TokenType::Private]) {
             Some(self.previous().clone())
         } else {
@@ -580,7 +611,7 @@ impl Parser {
         } else {
             None
         };
-        let (name, generics, params, return_type) = self.parse_function_head(imperia)?;
+        let (name, generics, params, return_type) = self.parse_function_head(diagnostics)?;
         if self.match_next(&[TokenType::Semicolon]) {
             Ok(Statement::FunctionSig(FunctionSig {
                 visibility,
@@ -591,7 +622,7 @@ impl Parser {
                 return_type,
             }))
         } else {
-            let body = self.block_statement(imperia)?;
+            let body = self.block_statement(diagnostics)?;
             Ok(Statement::Function(Function {
                 visibility,
                 purity,
@@ -608,10 +639,10 @@ impl Parser {
         &mut self,
         visibility: Option<Token>,
         purity: Option<Token>,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
     ) -> Result<Statement, ParseError> {
-        let (name, generics, params, return_type) = self.parse_function_head(imperia)?;
-        let body = self.block_statement(imperia)?;
+        let (name, generics, params, return_type) = self.parse_function_head(diagnostics)?;
+        let body = self.block_statement(diagnostics)?;
         Ok(Statement::Function(Function {
             visibility,
             purity,
@@ -623,24 +654,27 @@ impl Parser {
         }))
     }
 
-    fn parse_function_head(&mut self, imperia: &mut Imperia) -> Result<FunctionHead, ParseError> {
+    fn parse_function_head(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<FunctionHead, ParseError> {
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::Func,
             "Expect keyword Func during Function declaration.",
         )?;
         let name = self.consume(
-            imperia,
+            diagnostics,
             TokenType::Identifier,
             "Expect identifier after Function declaration.",
         )?;
         let generics = if self.check(TokenType::Lesser) {
-            self.generic_params(imperia)?
+            self.generic_params(diagnostics)?
         } else {
             vec![]
         };
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::LeftParen,
             "Expect '(' before parameters.",
         )?;
@@ -653,47 +687,55 @@ impl Parser {
                     datatype: DataType::SelfType(self.previous().clone()),
                 });
                 if !self.check(TokenType::RightParen) {
-                    self.consume(imperia, TokenType::Comma, "Expect ',' between parameters.")?;
+                    self.consume(
+                        diagnostics,
+                        TokenType::Comma,
+                        "Expect ',' between parameters.",
+                    )?;
                 }
                 continue;
             }
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Colon,
                 "Expect ':' after parameter name.",
             )?;
-            let datatype = self.datatype(imperia)?;
+            let datatype = self.datatype(diagnostics)?;
             parameters.push(Param {
                 name: param_name,
                 datatype,
             });
             if !self.check(TokenType::RightParen) {
-                self.consume(imperia, TokenType::Comma, "Expect ',' between parameters.")?;
+                self.consume(
+                    diagnostics,
+                    TokenType::Comma,
+                    "Expect ',' between parameters.",
+                )?;
             }
         }
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::RightParen,
             "Expect ')' after parameters.",
         )?;
         let return_datatype = if self.match_next(&[TokenType::Colon]) {
-            Some(self.datatype(imperia)?)
+            Some(self.datatype(diagnostics)?)
         } else {
             None
         };
         Ok((name, generics, parameters, return_datatype))
     }
 
-    fn generic_param(&mut self, imperia: &mut Imperia) -> Result<GenericParam, ParseError> {
+    fn generic_param(&mut self, diagnostics: &mut Diagnostics) -> Result<GenericParam, ParseError> {
         let name = self.consume(
-            imperia,
+            diagnostics,
             TokenType::Identifier,
             "Expect generic parameter identifier.",
         )?;
         let mut bounds = vec![];
         if self.match_next(&[TokenType::Colon]) {
             loop {
-                bounds.push(self.path(imperia)?);
+                bounds.push(self.path(diagnostics)?);
                 if !self.match_next(&[TokenType::Plus]) {
                     break;
                 }
@@ -702,21 +744,24 @@ impl Parser {
         Ok(GenericParam { name, bounds })
     }
 
-    fn generic_params(&mut self, imperia: &mut Imperia) -> Result<Vec<GenericParam>, ParseError> {
+    fn generic_params(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Vec<GenericParam>, ParseError> {
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::Lesser,
             "Expect '<' before Generic parameters.",
         )?;
         let mut generics = vec![];
         loop {
-            generics.push(self.generic_param(imperia)?);
+            generics.push(self.generic_param(diagnostics)?);
             if !self.match_next(&[TokenType::Comma]) {
                 break;
             }
         }
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::Greater,
             "Expect '>' after Generic parameters.",
         )?;
@@ -725,7 +770,7 @@ impl Parser {
 
     fn consume_angle_close(
         &mut self,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
         message: &str,
     ) -> Result<Token, ParseError> {
         if self.check(TokenType::Greater) {
@@ -737,16 +782,20 @@ impl Parser {
             self.tokens[self.current] = token.clone();
             return Ok(token);
         }
-        Err(Self::error(imperia, self.peek(), message))
+        Err(Self::error(diagnostics, self.peek(), message))
     }
 
-    fn path(&mut self, imperia: &mut Imperia) -> Result<Path, ParseError> {
+    fn path(&mut self, diagnostics: &mut Diagnostics) -> Result<Path, ParseError> {
         let mut path = Path {
-            segments: vec![self.consume(imperia, TokenType::Identifier, "Expect identifier.")?],
+            segments: vec![self.consume(
+                diagnostics,
+                TokenType::Identifier,
+                "Expect identifier.",
+            )?],
         };
         while self.match_next(&[TokenType::Dot]) {
             path.segments.push(self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Identifier,
                 "Expect identifier in path segments.",
             )?);
@@ -757,10 +806,10 @@ impl Parser {
     fn expression_statement(
         &mut self,
         expression: Rc<Expression>,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
     ) -> Result<Statement, ParseError> {
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::Semicolon,
             "Expect ';' after expression.",
         )?;
@@ -770,7 +819,7 @@ impl Parser {
     fn assignment_statement(
         &mut self,
         expression: Rc<Expression>,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
     ) -> Result<Statement, ParseError> {
         let operator = if self.match_next(&[
             TokenType::Equal,
@@ -789,14 +838,14 @@ impl Parser {
             self.previous().clone()
         } else {
             return Err(Self::error(
-                imperia,
+                diagnostics,
                 self.previous(),
                 "Expect assignment operator.",
             ));
         };
-        let value = Rc::new(self.ternary_expression(imperia)?);
+        let value = Rc::new(self.ternary_expression(diagnostics)?);
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::Semicolon,
             "Expect ';' after expression.",
         )?;
@@ -807,53 +856,65 @@ impl Parser {
         }))
     }
 
-    fn block_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        self.consume(imperia, TokenType::LeftBrace, "Expect '{' before block.")?;
+    fn block_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
+        self.consume(
+            diagnostics,
+            TokenType::LeftBrace,
+            "Expect '{' before block.",
+        )?;
         let mut statements = vec![];
         let mut trailing_expr = None;
         while !self.check(TokenType::RightBrace) && !self.is_at_end() {
             let previous_current = self.current;
-            let previous_error = imperia.had_error;
+            let checkpoint = diagnostics.checkpoint();
             if self.can_start_expression() {
-                if let Ok(expr) = self.expression(imperia) {
+                if let Ok(expr) = self.expression(diagnostics) {
                     if self.check(TokenType::RightBrace) {
                         trailing_expr = Some(Rc::new(expr));
                         break;
                     } else {
                         self.current = previous_current;
-                        imperia.had_error = previous_error;
+                        diagnostics.rollback(checkpoint);
                     }
                 } else {
                     self.current = previous_current;
-                    imperia.had_error = previous_error;
+                    diagnostics.rollback(checkpoint);
                 }
             }
-            statements.push(self.statement(imperia)?);
+            statements.push(self.statement(diagnostics)?);
         }
 
-        self.consume(imperia, TokenType::RightBrace, "Expect '}' after block.")?;
+        self.consume(
+            diagnostics,
+            TokenType::RightBrace,
+            "Expect '}' after block.",
+        )?;
         Ok(Statement::Block(Block {
             statements,
             trailing_expr,
         }))
     }
 
-    fn let_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn let_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         let identifier = self.consume(
-            imperia,
+            diagnostics,
             TokenType::Identifier,
             "Expect identifier for variable declaration.",
         )?;
         let mut datatype = None;
         if self.check(TokenType::Colon) {
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Colon,
                 "Expect ':' after variable declaration.",
             )?;
-            datatype = Some(self.datatype(imperia)?);
+            datatype = Some(self.datatype(diagnostics)?);
             if self.check(TokenType::Semicolon) {
-                self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
+                self.consume(
+                    diagnostics,
+                    TokenType::Semicolon,
+                    "Expect ';' after statement.",
+                )?;
                 return Ok(Statement::Let(Let {
                     name: identifier,
                     datatype,
@@ -861,8 +922,12 @@ impl Parser {
                 }));
             }
         }
-        let initializer = Rc::new(self.assignment(imperia)?);
-        self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
+        let initializer = Rc::new(self.assignment(diagnostics)?);
+        self.consume(
+            diagnostics,
+            TokenType::Semicolon,
+            "Expect ';' after statement.",
+        )?;
         Ok(Statement::Let(Let {
             name: identifier,
             datatype,
@@ -870,7 +935,7 @@ impl Parser {
         }))
     }
 
-    fn assignment(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
+    fn assignment(&mut self, diagnostics: &mut Diagnostics) -> Result<Expression, ParseError> {
         if self.match_next(&[
             TokenType::Equal,
             TokenType::PlusEqual,
@@ -885,40 +950,47 @@ impl Parser {
             TokenType::AmpersandEqual,
             TokenType::StarStarEqual,
         ]) {
-            return self.ternary_expression(imperia);
+            return self.ternary_expression(diagnostics);
         }
         Err(Self::error(
-            imperia,
+            diagnostics,
             self.previous(),
             "Expect assignment operator during initialization.",
         ))
     }
 
-    fn proclaim_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let value = Rc::new(self.expression(imperia)?);
-        self.consume(imperia, TokenType::Semicolon, "Expect ';' after value.")?;
+    fn proclaim_statement(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Statement, ParseError> {
+        let value = Rc::new(self.expression(diagnostics)?);
+        self.consume(diagnostics, TokenType::Semicolon, "Expect ';' after value.")?;
         Ok(Statement::Proclaim(Proclaim { expression: value }))
     }
 
-    fn if_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn if_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::LeftParen,
             "Expect '(' before If condition.",
         )?;
-        let predicate = Rc::new(self.expression(imperia)?);
+        let predicate = Rc::new(self.expression(diagnostics)?);
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::RightParen,
             "Expect ')' after If condition.",
         )?;
-        let then_block = self.block_statement(imperia)?;
+        let then_block = self.block_statement(diagnostics)?;
         if self.check(TokenType::Else) {
-            self.consume(imperia, TokenType::Else, "Expect Else after If statement.")?;
+            self.consume(
+                diagnostics,
+                TokenType::Else,
+                "Expect Else after If statement.",
+            )?;
             let else_block = if self.check(TokenType::If) {
-                self.if_statement(imperia)?
+                self.if_statement(diagnostics)?
             } else {
-                self.block_statement(imperia)?
+                self.block_statement(diagnostics)?
             };
             Ok(Statement::If(If {
                 condition: predicate,
@@ -934,47 +1006,47 @@ impl Parser {
         }
     }
 
-    fn case_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn case_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::LeftParen,
             "Expect '(' before Case condition.",
         )?;
-        let expression = Rc::new(self.expression(imperia)?);
+        let expression = Rc::new(self.expression(diagnostics)?);
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::RightParen,
             "Expect ')' after Case condition.",
         )?;
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::LeftBrace,
             "Expect '{' before Case block.",
         )?;
         let mut case_arms = vec![];
         loop {
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::When,
                 "Expect at least one pattern in Case statement.",
             )?;
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::LeftParen,
                 "Expect '(' before Case pattern.",
             )?;
-            let pattern: Pattern = self.pattern(imperia)?;
+            let pattern: Pattern = self.pattern(diagnostics)?;
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::RightParen,
                 "Expect ')' after Case pattern.",
             )?;
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Colon,
                 "Expect ':' before Case pattern block.",
             )?;
-            let body = self.block_statement(imperia)?;
+            let body = self.block_statement(diagnostics)?;
             case_arms.push(CaseArm {
                 pattern,
                 body: Box::new(body),
@@ -987,16 +1059,16 @@ impl Parser {
 
         let otherwise_block = if self.check(TokenType::Otherwise) {
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Otherwise,
                 "Expect an Otherwise clause in Case statement.",
             )?;
-            Some(Box::new(self.block_statement(imperia)?))
+            Some(Box::new(self.block_statement(diagnostics)?))
         } else {
             None
         };
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::RightBrace,
             "Expect '}' after Case block.",
         )?;
@@ -1008,18 +1080,18 @@ impl Parser {
         }))
     }
 
-    fn pattern(&mut self, imperia: &mut Imperia) -> Result<Pattern, ParseError> {
+    fn pattern(&mut self, diagnostics: &mut Diagnostics) -> Result<Pattern, ParseError> {
         match self.peek().token_type() {
             TokenType::Underscore => {
                 self.advance();
                 Ok(Pattern::Wildcard)
             }
             TokenType::Identifier => {
-                let path = self.path(imperia)?;
+                let path = self.path(diagnostics)?;
                 match self.peek().token_type() {
                     TokenType::LeftBrace => {
                         self.consume(
-                            imperia,
+                            diagnostics,
                             TokenType::LeftBrace,
                             "Expect '{' before struct pattern.",
                         )?;
@@ -1027,12 +1099,12 @@ impl Parser {
                         if !self.check(TokenType::RightBrace) {
                             loop {
                                 let identifier = self.consume(
-                                    imperia,
+                                    diagnostics,
                                     TokenType::Identifier,
                                     "Expect field name in struct pattern.",
                                 )?;
                                 let pattern = if self.match_next(&[TokenType::Colon]) {
-                                    Some(self.pattern(imperia)?)
+                                    Some(self.pattern(diagnostics)?)
                                 } else {
                                     None
                                 };
@@ -1049,7 +1121,7 @@ impl Parser {
                             }
                         }
                         self.consume(
-                            imperia,
+                            diagnostics,
                             TokenType::RightBrace,
                             "Expect '}' in Struct Case pattern.",
                         )?;
@@ -1059,15 +1131,19 @@ impl Parser {
                         }))
                     }
                     TokenType::LeftParen => {
-                        self.consume(imperia, TokenType::LeftParen, "Expect '(' before Tuple.")?;
+                        self.consume(
+                            diagnostics,
+                            TokenType::LeftParen,
+                            "Expect '(' before Tuple.",
+                        )?;
                         let mut patterns = vec![];
                         loop {
-                            patterns.push(self.pattern(imperia)?);
+                            patterns.push(self.pattern(diagnostics)?);
                             if self.match_next(&[TokenType::RightParen]) {
                                 break;
                             }
                             self.consume(
-                                imperia,
+                                diagnostics,
                                 TokenType::Comma,
                                 "Expect ',' between tuple items.",
                             )?;
@@ -1081,23 +1157,27 @@ impl Parser {
                 }
             }
             TokenType::LeftParen => {
-                self.consume(imperia, TokenType::LeftParen, "Expect '(' before Tuple.")?;
-                let mut elements = vec![];
-                elements.push(self.pattern(imperia)?);
                 self.consume(
-                    imperia,
+                    diagnostics,
+                    TokenType::LeftParen,
+                    "Expect '(' before Tuple.",
+                )?;
+                let mut elements = vec![];
+                elements.push(self.pattern(diagnostics)?);
+                self.consume(
+                    diagnostics,
                     TokenType::Comma,
                     "Expect at least one ',' after tuple pattern.",
                 )?;
                 if !self.match_next(&[TokenType::RightParen]) {
-                    elements.push(self.pattern(imperia)?);
+                    elements.push(self.pattern(diagnostics)?);
                     while !self.match_next(&[TokenType::RightParen]) {
                         self.consume(
-                            imperia,
+                            diagnostics,
                             TokenType::Comma,
                             "Expect ',' between tuple pattern.",
                         )?;
-                        elements.push(self.pattern(imperia)?);
+                        elements.push(self.pattern(diagnostics)?);
                     }
                 }
                 Ok(Pattern::Tuple(TuplePattern { elements }))
@@ -1110,24 +1190,24 @@ impl Parser {
             | TokenType::True
             | TokenType::False
             | TokenType::LeftBracket => Ok(Pattern::Literal(LiteralPattern {
-                value: Rc::new(self.ternary_expression(imperia)?),
+                value: Rc::new(self.ternary_expression(diagnostics)?),
             })),
-            _ => Err(Self::error(imperia, self.peek(), "Expect pattern.")),
+            _ => Err(Self::error(diagnostics, self.peek(), "Expect pattern.")),
         }
     }
 
-    fn for_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn for_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         let name = self.consume(
-            imperia,
+            diagnostics,
             TokenType::Identifier,
             "Expect identifier after For keyword.",
         )?;
-        self.consume(imperia, TokenType::In, "Expect 'In' before iterable.")?;
+        self.consume(diagnostics, TokenType::In, "Expect 'In' before iterable.")?;
         let previous_allow_struct = self.allow_struct;
         self.allow_struct = false;
-        let iterable_result = self.expression(imperia);
+        let iterable_result = self.expression(diagnostics);
         let range_end_result = if iterable_result.is_ok() && self.match_next(&[TokenType::DotDot]) {
-            Some(self.expression(imperia))
+            Some(self.expression(diagnostics))
         } else {
             None
         };
@@ -1137,7 +1217,7 @@ impl Parser {
             Some(result) => Some(Rc::new(result?)),
             None => None,
         };
-        let body = self.block_statement(imperia)?;
+        let body = self.block_statement(diagnostics)?;
         Ok(Statement::For(For {
             name,
             iterable,
@@ -1146,45 +1226,45 @@ impl Parser {
         }))
     }
 
-    fn while_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn while_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::LeftParen,
             "Expect '(' before While condition.",
         )?;
-        let predicate = Rc::new(self.expression(imperia)?);
+        let predicate = Rc::new(self.expression(diagnostics)?);
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::RightParen,
             "Expect ')' after While condition.",
         )?;
-        let body = self.block_statement(imperia)?;
+        let body = self.block_statement(diagnostics)?;
         Ok(Statement::While(While {
             condition: predicate,
             body: Box::new(body),
         }))
     }
 
-    fn do_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let body = self.block_statement(imperia)?;
+    fn do_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
+        let body = self.block_statement(diagnostics)?;
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::While,
             "Expect 'While' after Do block statement.",
         )?;
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::LeftParen,
             "Expect '(' before While condition.",
         )?;
-        let predicate = Rc::new(self.expression(imperia)?);
+        let predicate = Rc::new(self.expression(diagnostics)?);
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::RightParen,
             "Expect ')' after While condition.",
         )?;
         self.consume(
-            imperia,
+            diagnostics,
             TokenType::Semicolon,
             "Expect ';' after While condition.",
         )?;
@@ -1194,23 +1274,27 @@ impl Parser {
         }))
     }
 
-    fn try_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let body = self.block_statement(imperia)?;
+    fn try_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
+        let body = self.block_statement(diagnostics)?;
         let mut catch_clauses = vec![];
         loop {
-            self.consume(imperia, TokenType::Catch, "Expect 'Catch' after Try block.")?;
+            self.consume(
+                diagnostics,
+                TokenType::Catch,
+                "Expect 'Catch' after Try block.",
+            )?;
             let identifier = self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Identifier,
                 "Expect identifier after Catch.",
             )?;
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Colon,
                 "Expect ':' before Error datatype.",
             )?;
-            let datatype = self.datatype(imperia)?;
-            let body = self.block_statement(imperia)?;
+            let datatype = self.datatype(diagnostics)?;
+            let body = self.block_statement(diagnostics)?;
             catch_clauses.push(CatchClause {
                 name: identifier,
                 datatype,
@@ -1227,13 +1311,17 @@ impl Parser {
         }))
     }
 
-    fn return_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
+    fn return_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
         let keyword = self.advance();
         let mut return_value = None;
         if !self.check(TokenType::Semicolon) {
-            return_value = Some(Rc::new(self.expression(imperia)?))
+            return_value = Some(Rc::new(self.expression(diagnostics)?))
         }
-        self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
+        self.consume(
+            diagnostics,
+            TokenType::Semicolon,
+            "Expect ';' after statement.",
+        )?;
         Ok(Statement::Return(Return {
             keyword,
             value: return_value,
@@ -1243,35 +1331,50 @@ impl Parser {
     fn continue_statement(
         &mut self,
         keyword: &Token,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
     ) -> Result<Statement, ParseError> {
-        self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
+        self.consume(
+            diagnostics,
+            TokenType::Semicolon,
+            "Expect ';' after statement.",
+        )?;
         Ok(Statement::Continue(keyword.clone()))
     }
 
     fn break_statement(
         &mut self,
         keyword: &Token,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
     ) -> Result<Statement, ParseError> {
-        self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
+        self.consume(
+            diagnostics,
+            TokenType::Semicolon,
+            "Expect ';' after statement.",
+        )?;
         Ok(Statement::Break(keyword.clone()))
     }
 
-    fn raise_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let keyword = self.consume(imperia, TokenType::Raise, "Expect Raise keyword.")?;
-        let raise_error = Rc::new(self.expression(imperia)?);
-        self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
+    fn raise_statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
+        let keyword = self.consume(diagnostics, TokenType::Raise, "Expect Raise keyword.")?;
+        let raise_error = Rc::new(self.expression(diagnostics)?);
+        self.consume(
+            diagnostics,
+            TokenType::Semicolon,
+            "Expect ';' after statement.",
+        )?;
         Ok(Statement::Raise(Raise {
             keyword,
             expression: raise_error,
         }))
     }
 
-    fn comma_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.cast_expression(imperia)?;
+    fn comma_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.cast_expression(diagnostics)?;
         while self.match_next(&[TokenType::Comma]) {
-            let right = Rc::new(self.cast_expression(imperia)?);
+            let right = Rc::new(self.cast_expression(diagnostics)?);
             expression = Expression::Comma(CommaExpr {
                 expressions: vec![Rc::new(expression), right],
             });
@@ -1279,11 +1382,11 @@ impl Parser {
         Ok(expression)
     }
 
-    fn cast_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.ternary_expression(imperia)?;
+    fn cast_expression(&mut self, diagnostics: &mut Diagnostics) -> Result<Expression, ParseError> {
+        let mut expression = self.ternary_expression(diagnostics)?;
         while self.match_next(&[TokenType::As]) {
             let as_operator = self.previous().clone();
-            let datatype = self.datatype(imperia)?;
+            let datatype = self.datatype(diagnostics)?;
             expression = Expression::Cast(CastExpr {
                 expression: Rc::new(expression),
                 as_operator,
@@ -1293,7 +1396,7 @@ impl Parser {
         Ok(expression)
     }
 
-    fn datatype(&mut self, imperia: &mut Imperia) -> Result<DataType, ParseError> {
+    fn datatype(&mut self, diagnostics: &mut Diagnostics) -> Result<DataType, ParseError> {
         Ok(match self.peek().token_type() {
             _ if self.match_next(&[TokenType::Str]) => DataType::Primitive(
                 self.previous().clone(),
@@ -1332,67 +1435,81 @@ impl Parser {
             }
             TokenType::LeftBracket => {
                 let bracket = self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftBracket,
                     "Expect '[' for Array type.",
                 )?;
-                let datatype = self.datatype(imperia)?;
+                let datatype = self.datatype(diagnostics)?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightBracket,
                     "Expect ']' for Array type.",
                 )?;
                 DataType::Array(bracket, Box::new(datatype))
             }
             TokenType::LeftParen => {
-                let paren =
-                    self.consume(imperia, TokenType::LeftParen, "Expect '(' for Tuple type.")?;
-                let mut datatypes: Vec<DataType> = vec![self.datatype(imperia)?];
+                let paren = self.consume(
+                    diagnostics,
+                    TokenType::LeftParen,
+                    "Expect '(' for Tuple type.",
+                )?;
+                let mut datatypes: Vec<DataType> = vec![self.datatype(diagnostics)?];
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Comma,
                     "Expect at least one ',' after Tuple datatype.",
                 )?;
                 if !self.check(TokenType::RightParen) {
-                    datatypes.push(self.datatype(imperia)?);
+                    datatypes.push(self.datatype(diagnostics)?);
                     while !self.check(TokenType::RightParen) {
                         self.consume(
-                            imperia,
+                            diagnostics,
                             TokenType::Comma,
                             "Expect ',' after Tuple datatype.",
                         )?;
-                        datatypes.push(self.datatype(imperia)?);
+                        datatypes.push(self.datatype(diagnostics)?);
                     }
                 }
-                self.consume(imperia, TokenType::RightParen, "Expect ')' for Tuple type.")?;
+                self.consume(
+                    diagnostics,
+                    TokenType::RightParen,
+                    "Expect ')' for Tuple type.",
+                )?;
 
                 DataType::Tuple(paren, datatypes)
             }
             TokenType::Func => {
-                let func =
-                    self.consume(imperia, TokenType::Func, "Expect 'Func' for Function type.")?;
+                let func = self.consume(
+                    diagnostics,
+                    TokenType::Func,
+                    "Expect 'Func' for Function type.",
+                )?;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftParen,
                     "Expect '(' for Function type.",
                 )?;
                 let mut datatypes = vec![];
                 while !self.match_next(&[TokenType::RightParen]) {
-                    datatypes.push(self.datatype(imperia)?);
+                    datatypes.push(self.datatype(diagnostics)?);
                     if !self.check(TokenType::RightParen) {
-                        self.consume(imperia, TokenType::Comma, "Expect ',' between parameters.")?;
+                        self.consume(
+                            diagnostics,
+                            TokenType::Comma,
+                            "Expect ',' between parameters.",
+                        )?;
                     }
                 }
                 let mut return_type = None;
                 if self.match_next(&[TokenType::Colon]) {
-                    return_type = Some(Box::new(self.datatype(imperia)?));
+                    return_type = Some(Box::new(self.datatype(diagnostics)?));
                 }
                 DataType::Function(func, datatypes, return_type)
             }
 
             TokenType::Identifier => {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::Identifier,
                     "Expect identifier for named type.",
                 )?;
@@ -1401,7 +1518,7 @@ impl Parser {
                 };
                 while self.match_next(&[TokenType::Dot]) {
                     self.consume(
-                        imperia,
+                        diagnostics,
                         TokenType::Identifier,
                         "Expect identifier for path.",
                     )?;
@@ -1409,18 +1526,18 @@ impl Parser {
                 }
                 let mut generics = vec![];
                 if self.match_next(&[TokenType::Lesser]) {
-                    generics.push(self.datatype(imperia)?);
+                    generics.push(self.datatype(diagnostics)?);
                     while self.match_next(&[TokenType::Comma]) {
-                        generics.push(self.datatype(imperia)?);
+                        generics.push(self.datatype(diagnostics)?);
                     }
-                    self.consume_angle_close(imperia, "Expect '>' after generic parameters.")?;
+                    self.consume_angle_close(diagnostics, "Expect '>' after generic parameters.")?;
                 }
 
                 DataType::Named(path.segments[0].clone(), path, generics)
             }
             _ => {
                 return Err(Self::error(
-                    imperia,
+                    diagnostics,
                     self.peek(),
                     "No such datatype exists.",
                 ));
@@ -1428,18 +1545,21 @@ impl Parser {
         })
     }
 
-    fn ternary_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let expression = self.or_expression(imperia)?;
+    fn ternary_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let expression = self.or_expression(diagnostics)?;
 
         if self.match_next(&[TokenType::Question]) {
             let conditional_operator = self.previous().clone();
-            let true_expr = self.or_expression(imperia)?;
+            let true_expr = self.or_expression(diagnostics)?;
             let else_operator = self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Colon,
                 "Expect ':' in ternary expression.",
             )?;
-            let false_expr = self.ternary_expression(imperia)?;
+            let false_expr = self.ternary_expression(diagnostics)?;
             return Ok(Expression::Ternary(TernaryExpr {
                 predicate: Rc::new(expression),
                 conditional_operator,
@@ -1452,11 +1572,11 @@ impl Parser {
         Ok(expression)
     }
 
-    fn or_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.and_expression(imperia)?;
+    fn or_expression(&mut self, diagnostics: &mut Diagnostics) -> Result<Expression, ParseError> {
+        let mut expression = self.and_expression(diagnostics)?;
         while self.match_next(&[TokenType::Or]) {
             let operator = self.previous().clone();
-            let right = self.and_expression(imperia)?;
+            let right = self.and_expression(diagnostics)?;
             expression = Expression::Logical(LogicalExpr {
                 left: Rc::new(expression),
                 operator,
@@ -1466,11 +1586,11 @@ impl Parser {
         Ok(expression)
     }
 
-    fn and_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.bitor_expression(imperia)?;
+    fn and_expression(&mut self, diagnostics: &mut Diagnostics) -> Result<Expression, ParseError> {
+        let mut expression = self.bitor_expression(diagnostics)?;
         while self.match_next(&[TokenType::And]) {
             let operator = self.previous().clone();
-            let right = self.bitor_expression(imperia)?;
+            let right = self.bitor_expression(diagnostics)?;
             expression = Expression::Logical(LogicalExpr {
                 left: Rc::new(expression),
                 operator,
@@ -1480,11 +1600,14 @@ impl Parser {
         Ok(expression)
     }
 
-    fn bitor_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.bitxor_expression(imperia)?;
+    fn bitor_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.bitxor_expression(diagnostics)?;
         while self.match_next(&[TokenType::Pipe]) {
             let operator = self.previous().clone();
-            let right = self.bitxor_expression(imperia)?;
+            let right = self.bitxor_expression(diagnostics)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
                 operator,
@@ -1494,11 +1617,14 @@ impl Parser {
         Ok(expression)
     }
 
-    fn bitxor_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.bitand_expression(imperia)?;
+    fn bitxor_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.bitand_expression(diagnostics)?;
         while self.match_next(&[TokenType::Caret]) {
             let operator = self.previous().clone();
-            let right = self.bitand_expression(imperia)?;
+            let right = self.bitand_expression(diagnostics)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
                 operator,
@@ -1508,11 +1634,14 @@ impl Parser {
         Ok(expression)
     }
 
-    fn bitand_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.equality_expression(imperia)?;
+    fn bitand_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.equality_expression(diagnostics)?;
         while self.match_next(&[TokenType::Ampersand]) {
             let operator = self.previous().clone();
-            let right = self.equality_expression(imperia)?;
+            let right = self.equality_expression(diagnostics)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
                 operator,
@@ -1522,12 +1651,15 @@ impl Parser {
         Ok(expression)
     }
 
-    fn equality_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.comparison_expression(imperia)?;
+    fn equality_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.comparison_expression(diagnostics)?;
 
         while self.match_next(&[TokenType::EqualEqual, TokenType::BangEqual]) {
             let operator = self.previous().clone();
-            let right = self.comparison_expression(imperia)?;
+            let right = self.comparison_expression(diagnostics)?;
 
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1539,8 +1671,11 @@ impl Parser {
         Ok(expression)
     }
 
-    fn comparison_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.shift_expression(imperia)?;
+    fn comparison_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.shift_expression(diagnostics)?;
 
         while self.match_next(&[
             TokenType::Lesser,
@@ -1549,7 +1684,7 @@ impl Parser {
             TokenType::GreaterEqual,
         ]) {
             let operator = self.previous().clone();
-            let right = self.shift_expression(imperia)?;
+            let right = self.shift_expression(diagnostics)?;
 
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1561,12 +1696,15 @@ impl Parser {
         Ok(expression)
     }
 
-    fn shift_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.additive_expression(imperia)?;
+    fn shift_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.additive_expression(diagnostics)?;
 
         while self.match_next(&[TokenType::LesserLesser, TokenType::GreaterGreater]) {
             let operator = self.previous().clone();
-            let right = self.additive_expression(imperia)?;
+            let right = self.additive_expression(diagnostics)?;
 
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1578,12 +1716,15 @@ impl Parser {
         Ok(expression)
     }
 
-    fn additive_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.multiplicative_expression(imperia)?;
+    fn additive_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.multiplicative_expression(diagnostics)?;
 
         while self.match_next(&[TokenType::Plus, TokenType::Minus]) {
             let operator = self.previous().clone();
-            let right = self.multiplicative_expression(imperia)?;
+            let right = self.multiplicative_expression(diagnostics)?;
 
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1597,13 +1738,13 @@ impl Parser {
 
     fn multiplicative_expression(
         &mut self,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
     ) -> Result<Expression, ParseError> {
-        let mut expression = self.exponent_expression(imperia)?;
+        let mut expression = self.exponent_expression(diagnostics)?;
 
         while self.match_next(&[TokenType::Star, TokenType::Slash, TokenType::Percent]) {
             let operator = self.previous().clone();
-            let right = self.exponent_expression(imperia)?;
+            let right = self.exponent_expression(diagnostics)?;
 
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1615,11 +1756,14 @@ impl Parser {
         Ok(expression)
     }
 
-    fn exponent_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.unary_expression(imperia)?;
+    fn exponent_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.unary_expression(diagnostics)?;
         if self.match_next(&[TokenType::StarStar]) {
             let operator = self.previous().clone();
-            let right = self.exponent_expression(imperia)?;
+            let right = self.exponent_expression(diagnostics)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
                 operator,
@@ -1630,27 +1774,33 @@ impl Parser {
         Ok(expression)
     }
 
-    fn unary_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
+    fn unary_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
         if self.match_next(&[TokenType::Bang, TokenType::Minus, TokenType::Not]) {
             let operator = self.previous().clone();
-            let right = self.unary_expression(imperia)?;
+            let right = self.unary_expression(diagnostics)?;
             return Ok(Expression::Unary(UnaryExpr {
                 operator,
                 right: Rc::new(right),
             }));
         }
 
-        self.postfix_expression(imperia)
+        self.postfix_expression(diagnostics)
     }
 
-    fn postfix_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        let mut expression = self.primary_expression(imperia)?;
+    fn postfix_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
+        let mut expression = self.primary_expression(diagnostics)?;
         loop {
             match self.peek().token_type() {
                 TokenType::Dot => {
                     self.match_next(&[TokenType::Dot]);
                     self.consume(
-                        imperia,
+                        diagnostics,
                         TokenType::Identifier,
                         "Expect member identifier after '.' get operator.",
                     )?;
@@ -1662,17 +1812,21 @@ impl Parser {
                 }
                 TokenType::LeftParen => {
                     let paren = self.consume(
-                        imperia,
+                        diagnostics,
                         TokenType::LeftParen,
                         "Expect '(' before arguments.",
                     )?;
                     let mut arguments = vec![];
                     if !self.check(TokenType::RightParen) {
-                        arguments.push(Rc::new(self.ternary_expression(imperia)?));
+                        arguments.push(Rc::new(self.ternary_expression(diagnostics)?));
                     }
                     while !self.match_next(&[TokenType::RightParen]) {
-                        self.consume(imperia, TokenType::Comma, "Expect ',' between arguments.")?;
-                        arguments.push(Rc::new(self.ternary_expression(imperia)?));
+                        self.consume(
+                            diagnostics,
+                            TokenType::Comma,
+                            "Expect ',' between arguments.",
+                        )?;
+                        arguments.push(Rc::new(self.ternary_expression(diagnostics)?));
                     }
                     expression = Expression::Call(CallExpr {
                         callee: Rc::new(expression),
@@ -1682,7 +1836,7 @@ impl Parser {
                 }
                 TokenType::LeftBracket => {
                     let bracket = self.consume(
-                        imperia,
+                        diagnostics,
                         TokenType::LeftBracket,
                         "Expect '[' before indexing.",
                     )?;
@@ -1695,9 +1849,9 @@ impl Parser {
                                 end: None,
                             });
                         } else {
-                            let end = self.expression(imperia)?;
+                            let end = self.expression(diagnostics)?;
                             self.consume(
-                                imperia,
+                                diagnostics,
                                 TokenType::RightBracket,
                                 "Expect ']' after slice.",
                             )?;
@@ -1709,7 +1863,7 @@ impl Parser {
                             });
                         }
                     } else {
-                        let start = self.expression(imperia)?;
+                        let start = self.expression(diagnostics)?;
                         if self.match_next(&[TokenType::RightBracket]) {
                             expression = Expression::Index(IndexExpr {
                                 object: Rc::new(expression),
@@ -1718,7 +1872,7 @@ impl Parser {
                             });
                         } else {
                             self.consume(
-                                imperia,
+                                diagnostics,
                                 TokenType::DotDot,
                                 "Expect '..' slice operator.",
                             )?;
@@ -1730,9 +1884,9 @@ impl Parser {
                                     end: None,
                                 });
                             } else {
-                                let end = self.expression(imperia)?;
+                                let end = self.expression(diagnostics)?;
                                 self.consume(
-                                    imperia,
+                                    diagnostics,
                                     TokenType::RightBracket,
                                     "Expect ']' after slice.",
                                 )?;
@@ -1751,7 +1905,10 @@ impl Parser {
         }
     }
 
-    fn primary_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
+    fn primary_expression(
+        &mut self,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ParseError> {
         if self.match_next(&[TokenType::Identifier]) {
             let first = self.previous().clone();
             let mut segments = vec![first.clone()];
@@ -1776,7 +1933,7 @@ impl Parser {
             {
                 self.current = lookahead;
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::LeftBrace,
                     "Expect '{' after struct identifier.",
                 )?;
@@ -1784,9 +1941,9 @@ impl Parser {
                 if !self.check(TokenType::RightBrace) {
                     loop {
                         let field_name =
-                            self.consume(imperia, TokenType::Identifier, "Expect field name.")?;
+                            self.consume(diagnostics, TokenType::Identifier, "Expect field name.")?;
                         let value = if self.match_next(&[TokenType::Colon]) {
-                            Some(Rc::new(self.ternary_expression(imperia)?))
+                            Some(Rc::new(self.ternary_expression(diagnostics)?))
                         } else {
                             None
                         };
@@ -1803,7 +1960,7 @@ impl Parser {
                     }
                 }
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightBrace,
                     "Expect '}' after struct fields.",
                 )?;
@@ -1816,26 +1973,34 @@ impl Parser {
         }
 
         if self.match_next(&[TokenType::LeftParen]) {
-            let expression = Rc::new(self.ternary_expression(imperia)?);
+            let expression = Rc::new(self.ternary_expression(diagnostics)?);
             if self.check(TokenType::RightParen) {
                 self.consume(
-                    imperia,
+                    diagnostics,
                     TokenType::RightParen,
                     "Expect ')' after expression.",
                 )?;
                 return Ok(Expression::Grouping(GroupingExpr { expression }));
             }
             let mut tuple_items = vec![expression];
-            self.consume(imperia, TokenType::Comma, "Expect ',' for Tuple literal.")?;
+            self.consume(
+                diagnostics,
+                TokenType::Comma,
+                "Expect ',' for Tuple literal.",
+            )?;
             if !self.check(TokenType::RightParen) {
-                tuple_items.push(Rc::new(self.ternary_expression(imperia)?));
+                tuple_items.push(Rc::new(self.ternary_expression(diagnostics)?));
                 while !self.check(TokenType::RightParen) {
-                    self.consume(imperia, TokenType::Comma, "Expect ',' for Tuple literal.")?;
-                    tuple_items.push(Rc::new(self.ternary_expression(imperia)?));
+                    self.consume(
+                        diagnostics,
+                        TokenType::Comma,
+                        "Expect ',' for Tuple literal.",
+                    )?;
+                    tuple_items.push(Rc::new(self.ternary_expression(diagnostics)?));
                 }
             }
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::RightParen,
                 "Expect ')' after Tuple items.",
             )?;
@@ -1847,14 +2012,18 @@ impl Parser {
         if self.match_next(&[TokenType::LeftBracket]) {
             let mut array_items = vec![];
             if !self.check(TokenType::RightBracket) {
-                array_items.push(Rc::new(self.ternary_expression(imperia)?));
+                array_items.push(Rc::new(self.ternary_expression(diagnostics)?));
             }
             while !self.check(TokenType::RightBracket) {
-                self.consume(imperia, TokenType::Comma, "Expect ',' between Array items.")?;
-                array_items.push(Rc::new(self.ternary_expression(imperia)?));
+                self.consume(
+                    diagnostics,
+                    TokenType::Comma,
+                    "Expect ',' between Array items.",
+                )?;
+                array_items.push(Rc::new(self.ternary_expression(diagnostics)?));
             }
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::RightBracket,
                 "Expect ']' after Array items.",
             )?;
@@ -1908,9 +2077,9 @@ impl Parser {
                         parts.push(InterpolationPart::Text(text));
                     }
                 } else if self.match_next(&[TokenType::InterpolationStart]) {
-                    let expr = Rc::new(self.expression(imperia)?);
+                    let expr = Rc::new(self.expression(diagnostics)?);
                     self.consume(
-                        imperia,
+                        diagnostics,
                         TokenType::InterpolationEnd,
                         "Expect '}' after interpolated expression.",
                     )?;
@@ -1919,7 +2088,7 @@ impl Parser {
                     break;
                 } else {
                     return Err(Self::error(
-                        imperia,
+                        diagnostics,
                         self.peek(),
                         "Unterminated interpolated string.",
                     ));
@@ -1930,7 +2099,7 @@ impl Parser {
 
         if self.match_next(&[TokenType::Func]) {
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Pipe,
                 "Expect opened '|' after Lambda function.",
             )?;
@@ -1939,19 +2108,19 @@ impl Parser {
                 loop {
                     if parameters.len() >= 255 {
                         return Err(Self::error(
-                            imperia,
+                            diagnostics,
                             self.previous(),
                             "Argument count must be less than 256.",
                         ));
                     }
                     let name =
-                        self.consume(imperia, TokenType::Identifier, "Expect parameter name.")?;
+                        self.consume(diagnostics, TokenType::Identifier, "Expect parameter name.")?;
                     self.consume(
-                        imperia,
+                        diagnostics,
                         TokenType::Colon,
                         "Expect ':' after parameter name.",
                     )?;
-                    let datatype = self.datatype(imperia)?;
+                    let datatype = self.datatype(diagnostics)?;
                     parameters.push(Param { name, datatype });
                     if !self.match_next(&[TokenType::Comma]) {
                         break;
@@ -1959,20 +2128,20 @@ impl Parser {
                 }
             }
             self.consume(
-                imperia,
+                diagnostics,
                 TokenType::Pipe,
                 "Expect closed '|' after Lambda parameters.",
             )?;
             let datatype: Option<DataType> = if self.match_next(&[TokenType::Colon]) {
-                Some(self.datatype(imperia)?)
+                Some(self.datatype(diagnostics)?)
             } else {
                 None
             };
             let body = if self.check(TokenType::LeftBrace) {
-                self.block_statement(imperia)?
+                self.block_statement(diagnostics)?
             } else {
                 Statement::Expr(ExprStatement {
-                    expression: Rc::new(self.ternary_expression(imperia)?),
+                    expression: Rc::new(self.ternary_expression(diagnostics)?),
                 })
             };
 
@@ -1983,7 +2152,7 @@ impl Parser {
             }));
         }
 
-        Err(Self::error(imperia, self.peek(), "Expect expression."))
+        Err(Self::error(diagnostics, self.peek(), "Expect expression."))
     }
 
     fn can_start_expression(&self) -> bool {
@@ -2059,14 +2228,14 @@ impl Parser {
 
     fn consume(
         &mut self,
-        imperia: &mut Imperia,
+        diagnostics: &mut Diagnostics,
         token_type: TokenType,
         message: &str,
     ) -> Result<Token, ParseError> {
         if self.check(token_type) {
             return Ok(self.advance());
         }
-        Err(Self::error(imperia, self.peek(), message))
+        Err(Self::error(diagnostics, self.peek(), message))
     }
 }
 
