@@ -11,8 +11,29 @@ fn token(token_type: TokenType, lexeme: &str) -> Token {
     Token::new(token_type, lexeme.to_string(), None, 1)
 }
 
+fn identifier(interpreter: &Interpreter, name: &str) -> Token {
+    let symbol = interpreter.interner.borrow_mut().intern(name);
+    token(TokenType::Identifier, name).with_symbol(symbol)
+}
+
 fn literal(value: Object) -> Rc<Expression> {
     Rc::new(Expression::Literal(LiteralExpr { value: Some(value) }))
+}
+
+fn variable(interpreter: &Interpreter, name: &str) -> VariableExpr {
+    VariableExpr::from_token(identifier(interpreter, name))
+}
+
+#[test]
+fn variable_expression_carries_resolution_slot() {
+    let interpreter = Interpreter::new(false);
+    let expression = Rc::new(Expression::Variable(variable(&interpreter, "value")));
+    if let Expression::Variable(variable) = expression.as_ref() {
+        variable.slot.set(Some(2));
+        assert_eq!(variable.slot.get(), Some(2));
+    } else {
+        unreachable!();
+    }
 }
 
 #[test]
@@ -52,9 +73,7 @@ fn logical_or_short_circuits() {
     let expression = Rc::new(Expression::Logical(LogicalExpr {
         left: literal(Object::Boolean(true)),
         operator: token(TokenType::Or, "Or"),
-        right: Rc::new(Expression::Variable(VariableExpr {
-            name: token(TokenType::Identifier, "missing"),
-        })),
+        right: Rc::new(Expression::Variable(variable(&interpreter, "missing"))),
     }));
 
     assert_eq!(
@@ -66,8 +85,10 @@ fn logical_or_short_circuits() {
 #[test]
 fn let_assignment_and_compound_assignment_update_globals() {
     let mut interpreter = Interpreter::new(false);
+    let name = identifier(&interpreter, "total");
+    let symbol = name.symbol().unwrap();
     let declaration = statement::Statement::Let(Let {
-        name: token(TokenType::Identifier, "total"),
+        name,
         datatype: None,
         initializer: Some(literal(Object::Integer(5))),
     });
@@ -75,23 +96,26 @@ fn let_assignment_and_compound_assignment_update_globals() {
     assert_eq!(interpreter.execute(&declaration).unwrap(), Object::Void);
 
     let assignment = statement::Statement::Assign(Assign {
-        target: Rc::new(Expression::Variable(VariableExpr {
-            name: token(TokenType::Identifier, "total"),
-        })),
+        target: Rc::new(Expression::Variable(variable(&interpreter, "total"))),
         operator: token(TokenType::PlusEqual, "+="),
         value: literal(Object::Integer(3)),
     });
 
     assert_eq!(interpreter.execute(&assignment).unwrap(), Object::Void);
-    assert_eq!(interpreter.globals.get("total"), Some(Object::Integer(8)));
+    assert_eq!(
+        interpreter.globals.get_symbol(symbol),
+        Some(Object::Integer(8))
+    );
 }
 
 #[test]
 fn block_scope_does_not_leak_locals() {
     let mut interpreter = Interpreter::new(false);
+    let name = identifier(&interpreter, "local");
+    let symbol = name.symbol().unwrap();
     let block = Block {
         statements: vec![statement::Statement::Let(Let {
-            name: token(TokenType::Identifier, "local"),
+            name,
             datatype: None,
             initializer: Some(literal(Object::Integer(9))),
         })],
@@ -104,7 +128,7 @@ fn block_scope_does_not_leak_locals() {
             .unwrap(),
         Object::Void
     );
-    assert_eq!(interpreter.globals.get("local"), None);
+    assert_eq!(interpreter.globals.get_symbol(symbol), None);
 }
 
 #[test]

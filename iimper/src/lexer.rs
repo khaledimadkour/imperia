@@ -461,7 +461,7 @@ impl Lexer {
         let text = self.source_file.text[self.start..self.current].to_owned();
         let token_type = get_keyword(&text).unwrap_or(TokenType::Identifier);
 
-        if token_type == TokenType::Identifier {
+        if matches!(token_type, TokenType::Identifier | TokenType::SelfTerm) {
             let symbol = self.interner.borrow_mut().intern(&text);
             self.tokens.push(
                 self.make_token(

@@ -5,13 +5,14 @@ use crate::{
     token::{SourceFile, Token},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DiagnosticKind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticKind {
     Compile,
     Runtime,
 }
 
-pub(crate) struct DiagnosticEntry {
+#[derive(Clone, Debug)]
+pub struct DiagnosticEntry {
     pub kind: DiagnosticKind,
     pub line: u32,
     pub column: Option<u32>,

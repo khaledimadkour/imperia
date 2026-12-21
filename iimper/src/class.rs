@@ -24,6 +24,7 @@ pub struct ClassData {
     pub fields: Vec<String>,
     pub methods: HashMap<String, Function>,
     pub supertypes: Vec<NativeClass>,
+    all_fields: Vec<String>,
 }
 
 impl NativeClass {
@@ -33,12 +34,22 @@ impl NativeClass {
         methods: HashMap<String, Function>,
         supertypes: Vec<NativeClass>,
     ) -> Self {
+        let mut all_fields = fields.clone();
+        for supertype in &supertypes {
+            for field in supertype.all_fields_ref() {
+                if !all_fields.contains(field) {
+                    all_fields.push(field.clone());
+                }
+            }
+        }
+
         Self {
             data: Rc::new(ClassData {
                 name,
                 fields,
                 methods,
                 supertypes,
+                all_fields,
             }),
         }
     }
@@ -70,15 +81,34 @@ impl NativeClass {
     }
 
     pub fn all_fields(&self) -> Vec<String> {
-        let mut fields = self.fields.clone();
-        for supertype in &self.supertypes {
-            for field in supertype.all_fields() {
-                if !fields.contains(&field) {
-                    fields.push(field);
-                }
-            }
-        }
-        fields
+        self.all_fields.clone()
+    }
+
+    fn all_fields_ref(&self) -> &[String] {
+        &self.all_fields
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inherited_fields_are_cached_in_declaration_order() {
+        let base = NativeClass::new(
+            "Base".to_string(),
+            vec!["base".to_string(), "shared".to_string()],
+            HashMap::new(),
+            vec![],
+        );
+        let child = NativeClass::new(
+            "Child".to_string(),
+            vec!["child".to_string(), "shared".to_string()],
+            HashMap::new(),
+            vec![base],
+        );
+
+        assert_eq!(child.all_fields(), ["child", "shared", "base"]);
     }
 }
 
@@ -144,8 +174,8 @@ pub struct NativeInstance {
 impl NativeInstance {
     pub fn new(class: NativeClass) -> Self {
         let mut fields = HashMap::new();
-        for field in class.all_fields() {
-            fields.insert(field, Object::Void);
+        for field in class.all_fields_ref() {
+            fields.insert(field.clone(), Object::Void);
         }
         Self {
             class,

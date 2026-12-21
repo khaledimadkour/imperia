@@ -4,7 +4,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::interner::{SharedInterner, Symbol};
+use crate::interner::Symbol;
 use crate::{
     error::AssignError,
     token::{Object, Token},
@@ -18,31 +18,23 @@ struct Environment {
     enclosing: Option<Env>,
     values: HashMap<Symbol, Object>,
     constants: HashSet<Symbol>,
-    interner: SharedInterner,
 }
 
 impl Env {
     pub fn new(enclosing: Env) -> Self {
-        let interner = enclosing.0.borrow().interner.clone();
-        Self::with_enclosing(Some(enclosing), interner)
+        Self::with_enclosing(Some(enclosing))
     }
 
-    pub(crate) fn new_root(interner: SharedInterner) -> Self {
-        Self::with_enclosing(None, interner)
+    pub(crate) fn new_root() -> Self {
+        Self::with_enclosing(None)
     }
 
-    fn with_enclosing(enclosing: Option<Env>, interner: SharedInterner) -> Self {
+    fn with_enclosing(enclosing: Option<Env>) -> Self {
         Self(Rc::new(RefCell::new(Environment {
             enclosing,
             values: HashMap::new(),
             constants: HashSet::new(),
-            interner,
         })))
-    }
-
-    pub fn get(&self, name: &str) -> Option<Object> {
-        let symbol = self.0.borrow().interner.borrow().lookup(name)?;
-        self.get_symbol(symbol)
     }
 
     pub fn get_symbol(&self, symbol: Symbol) -> Option<Object> {
@@ -57,17 +49,14 @@ impl Env {
     }
 
     pub fn get_token(&self, name: &Token) -> Option<Object> {
-        self.get_symbol(self.symbol_for(name))
+        self.get_symbol(name.symbol().expect("token must have an interned symbol"))
     }
 
     pub fn get_token_at(&self, distance: usize, name: &Token) -> Option<Object> {
-        self.get_symbol_at(distance, self.symbol_for(name))
-    }
-
-    pub fn define(&self, name: impl Into<String>, value: Object) {
-        let name = name.into();
-        let symbol = self.0.borrow().interner.borrow_mut().intern(&name);
-        self.define_symbol(symbol, value);
+        self.get_symbol_at(
+            distance,
+            name.symbol().expect("token must have an interned symbol"),
+        )
     }
 
     pub fn define_symbol(&self, symbol: Symbol, value: Object) {
@@ -77,13 +66,10 @@ impl Env {
     }
 
     pub fn define_token(&self, name: &Token, value: Object) {
-        self.define_symbol(self.symbol_for(name), value);
-    }
-
-    pub fn define_const(&self, name: impl Into<String>, value: Object) {
-        let name = name.into();
-        let symbol = self.0.borrow().interner.borrow_mut().intern(&name);
-        self.define_const_symbol(symbol, value);
+        self.define_symbol(
+            name.symbol().expect("token must have an interned symbol"),
+            value,
+        );
     }
 
     pub fn define_const_symbol(&self, symbol: Symbol, value: Object) {
@@ -93,18 +79,10 @@ impl Env {
     }
 
     pub fn define_const_token(&self, name: &Token, value: Object) {
-        self.define_const_symbol(self.symbol_for(name), value);
-    }
-
-    pub fn assign(&self, name: &str, value: Object) -> Result<(), AssignError> {
-        let symbol = self
-            .0
-            .borrow()
-            .interner
-            .borrow()
-            .lookup(name)
-            .ok_or(AssignError::NotFound)?;
-        self.assign_symbol(symbol, value)
+        self.define_const_symbol(
+            name.symbol().expect("token must have an interned symbol"),
+            value,
+        );
     }
 
     pub fn assign_symbol(&self, symbol: Symbol, value: Object) -> Result<(), AssignError> {
@@ -126,7 +104,10 @@ impl Env {
     }
 
     pub fn assign_token(&self, name: &Token, value: Object) -> Result<(), AssignError> {
-        self.assign_symbol(self.symbol_for(name), value)
+        self.assign_symbol(
+            name.symbol().expect("token must have an interned symbol"),
+            value,
+        )
     }
 
     pub fn ancestor(&self, distance: usize) -> Option<Env> {
@@ -138,25 +119,9 @@ impl Env {
         Some(env)
     }
 
-    pub fn get_at(&self, distance: usize, name: &str) -> Option<Object> {
-        let symbol = self.0.borrow().interner.borrow().lookup(name)?;
-        self.get_symbol_at(distance, symbol)
-    }
-
     pub fn get_symbol_at(&self, distance: usize, symbol: Symbol) -> Option<Object> {
         let target = self.ancestor(distance)?;
         target.0.borrow().values.get(&symbol).cloned()
-    }
-
-    pub fn assign_at(&self, distance: usize, name: &str, value: Object) -> Result<(), AssignError> {
-        let symbol = self
-            .0
-            .borrow()
-            .interner
-            .borrow()
-            .lookup(name)
-            .ok_or(AssignError::NotFound)?;
-        self.assign_symbol_at(distance, symbol, value)
     }
 
     pub fn assign_symbol_at(
@@ -185,13 +150,11 @@ impl Env {
         name: &Token,
         value: Object,
     ) -> Result<(), AssignError> {
-        self.assign_symbol_at(distance, self.symbol_for(name), value)
-    }
-
-    fn symbol_for(&self, token: &Token) -> Symbol {
-        token
-            .symbol()
-            .unwrap_or_else(|| self.0.borrow().interner.borrow_mut().intern(token.lexeme()))
+        self.assign_symbol_at(
+            distance,
+            name.symbol().expect("token must have an interned symbol"),
+            value,
+        )
     }
 }
 

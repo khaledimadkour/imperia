@@ -22,7 +22,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Token {
     token_type: TokenType,
-    lexeme: Arc<str>,
+    lexeme: Rc<str>,
     literal: Option<Object>,
     line: u32,
     column: u32,
@@ -37,7 +37,7 @@ impl Token {
         let length = lexeme.len();
         Self {
             token_type,
-            lexeme: Arc::from(lexeme),
+            lexeme: Rc::from(lexeme),
             literal,
             line,
             column: 0,
@@ -60,7 +60,7 @@ impl Token {
     ) -> Self {
         Self {
             token_type,
-            lexeme: Arc::from(lexeme),
+            lexeme: Rc::from(lexeme),
             literal,
             line,
             column,
@@ -159,6 +159,8 @@ pub struct ForeignValue {
 }
 
 impl ForeignValue {
+    /// Stores a handle whose payload remains alive while any `ForeignValue`
+    /// clone is reachable from an `Object`.
     pub fn new<T: Any>(value: T) -> Self {
         Self {
             value: Rc::new(value),
@@ -182,8 +184,12 @@ impl PartialEq for ForeignValue {
     }
 }
 
-/// Datatype for all primitive datatypes, similar to Java's Object
-#[derive(Debug, PartialEq, Clone)]
+/// Runtime value representation shared by the tree-walker and future backends.
+///
+/// Equality is value-based for primitives and enums, structural for arrays and
+/// tuples, identity-based for instances and foreign handles, and always false
+/// for callables.
+#[derive(Debug, Clone)]
 pub enum Object {
     String(String),
     Char(char),
@@ -199,6 +205,31 @@ pub enum Object {
     EnumValue(Rc<EnumValue>),
     Foreign(ForeignValue),
     Void,
+}
+
+impl PartialEq for Object {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::String(left), Self::String(right)) => left == right,
+            (Self::Char(left), Self::Char(right)) => left == right,
+            (Self::Integer(left), Self::Integer(right)) => left == right,
+            (Self::Float(left), Self::Float(right)) => left == right,
+            (Self::Boolean(left), Self::Boolean(right)) => left == right,
+            (Self::Array(left), Self::Array(right)) => *left.borrow() == *right.borrow(),
+            (Self::Tuple(left), Self::Tuple(right)) => *left.borrow() == *right.borrow(),
+            (Self::Callable(_), Self::Callable(_)) => false,
+            (Self::Instance(left), Self::Instance(right)) => left == right,
+            (Self::EnumType(left), Self::EnumType(right)) => left == right,
+            (
+                Self::EnumConstructor(left_def, left_variant),
+                Self::EnumConstructor(right_def, right_variant),
+            ) => left_def == right_def && left_variant == right_variant,
+            (Self::EnumValue(left), Self::EnumValue(right)) => left == right,
+            (Self::Foreign(left), Self::Foreign(right)) => left == right,
+            (Self::Void, Self::Void) => true,
+            _ => false,
+        }
+    }
 }
 
 pub(crate) trait CastContext {
@@ -400,6 +431,14 @@ impl Object {
                         "Cannot cast value to Void.",
                     )),
                 },
+                PrimitiveDataType::Foreign => match value {
+                    Object::Foreign(_) => Ok(value),
+                    _ => Err(Interpreter::type_error_at(
+                        token,
+                        "Cannot cast value to Foreign.",
+                    )),
+                },
+                PrimitiveDataType::Value => Ok(value),
             },
             DataType::Array(_, inner) => match value {
                 Object::Array(elements) => {

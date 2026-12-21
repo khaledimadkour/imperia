@@ -1,7 +1,9 @@
 use iimper::{
     BoundMethod, Class, Diagnostic, ExecOutcome, ForeignValue, Function, Imperia, Instance,
-    Interpreter, IntoObject, Module, ModuleId, ModuleLoader, NativeFunction, Object, Token, Value,
+    Interner, Interpreter, IntoObject, Module, ModuleId, ModuleLoader, NativeFunction, Token,
+    Value,
 };
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -11,7 +13,6 @@ use std::sync::{
 fn public_types_are_available_and_native_modules_can_be_registered() {
     let _: Option<Interpreter> = None;
     let _: Option<NativeFunction> = None;
-    let _: Option<Object> = None;
     let _: Option<Value> = None;
     let _: Option<Token> = None;
     let _: Option<ExecOutcome> = None;
@@ -35,7 +36,7 @@ fn public_types_are_available_and_native_modules_can_be_registered() {
         move |interpreter, _| {
             interpreter.add_library_root(std::env::temp_dir());
             raw_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Object::Integer(0))
+            Ok(Value::Integer(0))
         },
     );
     imperia.register_native_module(module).unwrap();
@@ -95,6 +96,47 @@ fn repl_resolver_state_is_preserved_between_runs() {
     assert!(!imperia.had_error());
 
     imperia.run("count;", "<second>");
+    assert!(!imperia.had_error());
+    assert!(!imperia.had_runtime_error());
+}
+
+#[test]
+fn diagnostics_can_be_collected_and_symbols_can_be_resolved() {
+    let interner = Interner::shared();
+    let symbol = interner.borrow_mut().intern("example");
+    assert_eq!(interner.borrow().resolve(symbol), "example");
+
+    let mut imperia = Imperia::new(true);
+    imperia.run("missing_name;", "<diagnostic>");
+    let diagnostics = imperia.take_diagnostics();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].kind, iimper::DiagnosticKind::Compile);
+    assert!(diagnostics[0].message.contains("missing_name"));
+    assert!(diagnostics[0].source.is_some());
+    assert!(imperia.take_diagnostics().is_empty());
+}
+
+#[test]
+fn session_remains_usable_after_native_callback_panics() {
+    let mut imperia = Imperia::new(true);
+    let mut module = Module::new("Panicking");
+    module.raw_func(
+        "explode",
+        vec![],
+        <i64 as IntoObject>::datatype(),
+        |_, _| panic!("intentional test panic"),
+    );
+    imperia.register_native_module(module).unwrap();
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        imperia.run(
+            "Program first; Invoke Panicking; Func main(): Int { Return Panicking.explode(); }",
+            "<panic>",
+        );
+    }));
+    assert!(result.is_err());
+
+    imperia.run("42;", "<after-panic>");
     assert!(!imperia.had_error());
     assert!(!imperia.had_runtime_error());
 }

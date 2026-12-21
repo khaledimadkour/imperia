@@ -33,6 +33,8 @@ pub enum PrimitiveDataType {
     Bool,
     Void,
     Char,
+    Foreign,
+    Value,
 }
 
 #[derive(PartialEq, Clone, Debug)]

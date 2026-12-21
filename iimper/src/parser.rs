@@ -1430,6 +1430,14 @@ impl Parser {
                 self.previous().clone(),
                 crate::datatype::PrimitiveDataType::Void,
             ),
+            _ if self.match_next(&[TokenType::ForeignTerm]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Foreign,
+            ),
+            _ if self.match_next(&[TokenType::ValueTerm]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Value,
+            ),
             _ if self.match_next(&[TokenType::SelfTerm]) => {
                 DataType::SelfType(self.previous().clone())
             }
@@ -1969,7 +1977,7 @@ impl Parser {
                     fields,
                 }));
             }
-            return Ok(Expression::Variable(VariableExpr { name: first }));
+            return Ok(Expression::Variable(VariableExpr::from_token(first)));
         }
 
         if self.match_next(&[TokenType::LeftParen]) {
@@ -2044,9 +2052,9 @@ impl Parser {
         }
 
         if self.match_next(&[TokenType::SelfTerm]) {
-            return Ok(Expression::Variable(VariableExpr {
-                name: self.previous().clone(),
-            }));
+            return Ok(Expression::Variable(VariableExpr::from_token(
+                self.previous().clone(),
+            )));
         }
 
         if self.match_next(&[TokenType::Null]) {

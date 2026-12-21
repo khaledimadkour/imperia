@@ -13,6 +13,7 @@ use crate::{
     expression::{self, Expression},
     interner::{Interner, SharedInterner},
     lexer::Lexer,
+    loader::{self, LibraryHandle},
     native::{self, Module},
     parser::Parser,
     statement::{self, Statement},
@@ -45,17 +46,17 @@ impl ModuleId {
 #[derive(Debug, Default)]
 struct ModuleCacheEntry {
     source: Option<String>,
-    ast: Option<Vec<Statement>>,
+    ast: Option<Rc<[Statement]>>,
     value: Option<Object>,
 }
 
-#[derive(Debug)]
 pub struct ModuleLoader {
     library_roots: Vec<PathBuf>,
     native_modules: HashMap<String, Module>,
     cache: HashMap<ModuleId, ModuleCacheEntry>,
     loading: Vec<ModuleId>,
     interner: SharedInterner,
+    loaded_plugins: Vec<LibraryHandle>,
 }
 
 impl ModuleLoader {
@@ -70,6 +71,7 @@ impl ModuleLoader {
             cache: HashMap::new(),
             loading: Vec::new(),
             interner,
+            loaded_plugins: Vec::new(),
         };
         for module in native::builtin_modules() {
             loader.insert_native_module(module);
@@ -102,6 +104,16 @@ impl ModuleLoader {
             return Err(format!("Native module '{name}' is already registered."));
         }
         self.native_modules.extend(modules);
+        Ok(())
+    }
+
+    /// Loads and registers a trusted, in-process ABI v1 native plugin.
+    ///
+    /// Plugins execute with the host process's privileges and are not sandboxed.
+    pub fn load_native_plugin(&mut self, path: &Path) -> Result<(), String> {
+        let loaded = loader::load(path, Rc::clone(&self.interner))?;
+        self.register_native_module(loaded.module)?;
+        self.loaded_plugins.push(loaded.library);
         Ok(())
     }
 
@@ -172,14 +184,14 @@ impl ModuleLoader {
         &mut self,
         id: &ModuleId,
         diagnostics: &mut Diagnostics,
-    ) -> Option<Vec<Statement>> {
+    ) -> Option<Rc<[Statement]>> {
         if let Some(ast) = self.cache.get(id).and_then(|entry| entry.ast.clone()) {
             return Some(ast);
         }
-        let ast = match id {
+        let ast: Rc<[Statement]> = match id {
             ModuleId::Native(name) => {
                 let module = self.native_modules.get(name)?.clone();
-                Self::native_module_ast(&module, name)
+                Self::native_module_ast(&module, name).into()
             }
             ModuleId::File(path) => {
                 let source = self.module_source(id)?;
@@ -190,15 +202,19 @@ impl ModuleLoader {
                 );
                 let tokens = lexer.scan_tokens(diagnostics);
                 let mut parser = Parser::new(tokens);
-                parser.parse(diagnostics, false).ok()?
+                parser.parse(diagnostics, false).ok()?.into()
             }
         };
-        self.cache.entry(id.clone()).or_default().ast = Some(ast.clone());
+        self.cache.entry(id.clone()).or_default().ast = Some(Rc::clone(&ast));
         Some(ast)
     }
 
-    pub(crate) fn cached_ast(&self, id: &ModuleId) -> Option<Vec<Statement>> {
+    pub(crate) fn cached_ast(&self, id: &ModuleId) -> Option<Rc<[Statement]>> {
         self.cache.get(id).and_then(|entry| entry.ast.clone())
+    }
+
+    pub(crate) fn store_ast(&mut self, id: ModuleId, ast: Rc<[Statement]>) {
+        self.cache.entry(id).or_default().ast = Some(ast);
     }
 
     pub(crate) fn cached_value(&self, id: &ModuleId) -> Option<Object> {
@@ -360,6 +376,22 @@ impl ModuleLoader {
     }
 }
 
+impl std::fmt::Debug for ModuleLoader {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ModuleLoader")
+            .field("library_roots", &self.library_roots)
+            .field(
+                "native_modules",
+                &self.native_modules.keys().collect::<Vec<_>>(),
+            )
+            .field("cache", &self.cache)
+            .field("loading", &self.loading)
+            .field("loaded_plugin_count", &self.loaded_plugins.len())
+            .finish()
+    }
+}
+
 impl Default for ModuleLoader {
     fn default() -> Self {
         Self::new()
@@ -369,6 +401,7 @@ impl Default for ModuleLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::Diagnostics;
 
     #[test]
     fn native_modules_resolve_to_typed_ids() {
@@ -379,5 +412,21 @@ mod tests {
             loader.resolve(&[token]),
             Some(ModuleId::Native("Math".to_string()))
         );
+    }
+
+    #[test]
+    fn cached_module_ast_is_shared_without_cloning_statements() {
+        let mut loader = ModuleLoader::new();
+        let mut module = Module::new("Custom");
+        module.func("answer", || 42_i64);
+        loader.register_native_module(module).unwrap();
+        let id = ModuleId::Native("Custom".to_string());
+        let mut diagnostics = Diagnostics::default();
+
+        let first = loader.module_ast(&id, &mut diagnostics).unwrap();
+        let second = loader.module_ast(&id, &mut diagnostics).unwrap();
+
+        assert!(Rc::ptr_eq(&first, &second));
+        assert!(diagnostics.is_empty());
     }
 }

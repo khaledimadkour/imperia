@@ -1,6 +1,6 @@
 [workspace]
 members = ["iimper", "plugins/example"]
-default-members = ["iimper"]
+default-members = ["iimper", "plugins/example"]
 resolver = "3"
 
 [profile.release]

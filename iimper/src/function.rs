@@ -52,8 +52,8 @@ impl Function {
     ) -> Result<Object, ExecOutcome> {
         let environment: Env = Env::new(self.closure.clone());
         if let Some(receiver) = receiver {
-            environment.define(
-                "Self".to_string(),
+            environment.define_symbol(
+                interpreter.self_symbol(),
                 Object::Instance(Box::new(receiver.clone())),
             );
         }
@@ -69,7 +69,11 @@ impl Function {
                 ))
                 .into());
             };
-            environment.define(param.name.lexeme().to_owned(), argument.clone());
+            let symbol = param
+                .name
+                .symbol()
+                .expect("parameter token must have an interned symbol");
+            environment.define_symbol(symbol, argument.clone());
             argument_index += 1;
         }
         if argument_index != arguments.len() {

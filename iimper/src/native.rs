@@ -11,7 +11,7 @@ use crate::{
     datatype::{DataType, PrimitiveDataType},
     error::{Diagnostic, ExecOutcome, RuntimeError},
     interpreter::Interpreter,
-    token::{Object, Token},
+    token::{ForeignValue, Object, Token},
     token_type::TokenType,
 };
 
@@ -77,6 +77,32 @@ impl FromObject for Object {
 
     fn from_object(object: Object) -> Result<Self, String> {
         Ok(object)
+    }
+}
+
+impl IntoObject for ForeignValue {
+    fn datatype() -> DataType {
+        primitive("Foreign", PrimitiveDataType::Foreign)
+    }
+
+    fn into_object(self) -> Result<Object, String> {
+        Ok(Object::Foreign(self))
+    }
+}
+
+impl FromObject for ForeignValue {
+    fn datatype() -> DataType {
+        primitive("Foreign", PrimitiveDataType::Foreign)
+    }
+
+    fn from_object(object: Object) -> Result<Self, String> {
+        match object {
+            Object::Foreign(value) => Ok(value),
+            other => Err(format!(
+                "Expected Foreign argument, got {}.",
+                type_name(&other)
+            )),
+        }
     }
 }
 

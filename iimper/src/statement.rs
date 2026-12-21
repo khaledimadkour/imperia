@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use std::rc::Rc;
 
 use crate::{
@@ -295,4 +297,116 @@ pub struct CatchClause {
     pub name: Token,
     pub datatype: DataType,
     pub body: Box<Statement>,
+}
+
+pub(crate) fn order_statements(statements: &[Statement]) -> Vec<Statement> {
+    let type_indices: HashMap<String, usize> = statements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement_value)| {
+            type_declaration_name(statement_value).map(|name| (name, index))
+        })
+        .collect();
+    let mut ordered = Vec::with_capacity(statements.len());
+    let mut emitted = HashSet::new();
+    let mut visiting = HashSet::new();
+    for (index, statement_value) in statements.iter().enumerate() {
+        if matches!(
+            statement_value,
+            Statement::Program(_) | Statement::Library(_)
+        ) && emitted.insert(index)
+        {
+            ordered.push(statement_value.clone());
+        }
+    }
+    for index in 0..statements.len() {
+        if type_declaration_name(&statements[index]).is_some() {
+            emit_type_declaration(
+                index,
+                statements,
+                &type_indices,
+                &mut ordered,
+                &mut emitted,
+                &mut visiting,
+            );
+        }
+    }
+    for (index, statement_value) in statements.iter().enumerate() {
+        if matches!(statement_value, Statement::Alias(_)) && emitted.insert(index) {
+            ordered.push(statement_value.clone());
+        }
+    }
+    for (index, statement_value) in statements.iter().enumerate() {
+        if matches!(statement_value, Statement::Function(_)) && emitted.insert(index) {
+            ordered.push(statement_value.clone());
+        }
+    }
+    for (index, statement_value) in statements.iter().enumerate() {
+        if emitted.insert(index) {
+            ordered.push(statement_value.clone());
+        }
+    }
+    ordered
+}
+
+fn type_declaration_name(statement_value: &Statement) -> Option<String> {
+    match statement_value {
+        Statement::Class(class) => Some(class.name.lexeme().to_owned()),
+        Statement::Trait(trait_value) => Some(trait_value.name.lexeme().to_owned()),
+        Statement::Struct(struct_value) => Some(struct_value.name.lexeme().to_owned()),
+        Statement::Enum(enum_value) => Some(enum_value.name.lexeme().to_owned()),
+        _ => None,
+    }
+}
+
+fn datatype_name(datatype: &DataType) -> Option<String> {
+    match datatype {
+        DataType::Named(_, path, _) => Some(
+            path.segments
+                .iter()
+                .map(|segment| segment.lexeme().to_owned())
+                .collect::<Vec<String>>()
+                .join("."),
+        ),
+        _ => None,
+    }
+}
+
+fn type_supertypes(statement_value: &Statement) -> Vec<String> {
+    let datatypes = match statement_value {
+        Statement::Class(class) => &class.supertypes,
+        Statement::Trait(trait_value) => &trait_value.supertypes,
+        _ => return vec![],
+    };
+    datatypes.iter().filter_map(datatype_name).collect()
+}
+
+fn emit_type_declaration(
+    index: usize,
+    statements: &[Statement],
+    type_indices: &HashMap<String, usize>,
+    ordered: &mut Vec<Statement>,
+    emitted: &mut HashSet<usize>,
+    visiting: &mut HashSet<usize>,
+) {
+    if emitted.contains(&index) || !visiting.insert(index) {
+        return;
+    }
+    let statement_value = &statements[index];
+    for supertype in type_supertypes(statement_value) {
+        if let Some(&dependency) = type_indices.get(&supertype) {
+            emit_type_declaration(
+                dependency,
+                statements,
+                type_indices,
+                ordered,
+                emitted,
+                visiting,
+            );
+        }
+    }
+    visiting.remove(&index);
+    if emitted.insert(index) {
+        ordered.push(statement_value.clone());
+    }
 }

@@ -87,7 +87,7 @@ fn parses_assignment_statement_and_operator() {
         Statement::Assign(assign) => {
             assert_eq!(assign.operator.token_type(), TokenType::PlusEqual);
             assert!(
-                matches!(assign.target.as_ref(), Expression::Variable(VariableExpr { name })
+                matches!(assign.target.as_ref(), Expression::Variable(VariableExpr { name, .. })
                 if name.lexeme() == "total")
             );
         }

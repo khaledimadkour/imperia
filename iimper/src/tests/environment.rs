@@ -1,12 +1,12 @@
 use super::*;
-use crate::interner::Interner;
+use crate::Interner;
 use crate::token::Object;
 
 #[test]
-fn root_and_child_environments_share_the_explicit_interner() {
-    let interner = Interner::shared();
-    let root = Env::new_root(interner.clone());
-    let symbol = interner.borrow_mut().intern("shared");
+fn root_and_child_environments_share_symbol_keys_without_an_interner() {
+    let mut interner = Interner::default();
+    let symbol = interner.intern("shared");
+    let root = Env::new_root();
     root.define_symbol(symbol, Object::Integer(1));
     let child = Env::new(root);
 
@@ -15,54 +15,65 @@ fn root_and_child_environments_share_the_explicit_interner() {
 
 #[test]
 fn defines_and_reads_values() {
-    let env = Env::new_root(Interner::shared());
-    env.define("answer", Object::Integer(42));
+    let mut interner = Interner::default();
+    let answer = interner.intern("answer");
+    let missing = interner.intern("missing");
+    let env = Env::new_root();
+    env.define_symbol(answer, Object::Integer(42));
 
-    assert_eq!(env.get("answer"), Some(Object::Integer(42)));
-    assert_eq!(env.get("missing"), None);
+    assert_eq!(env.get_symbol(answer), Some(Object::Integer(42)));
+    assert_eq!(env.get_symbol(missing), None);
 }
 
 #[test]
 fn lookup_falls_back_to_enclosing_environment() {
-    let outer = Env::new_root(Interner::shared());
-    outer.define("outer", Object::Integer(1));
+    let mut interner = Interner::default();
+    let outer_symbol = interner.intern("outer");
+    let outer = Env::new_root();
+    outer.define_symbol(outer_symbol, Object::Integer(1));
     let inner = Env::new(outer);
 
-    assert_eq!(inner.get("outer"), Some(Object::Integer(1)));
+    assert_eq!(inner.get_symbol(outer_symbol), Some(Object::Integer(1)));
 }
 
 #[test]
 fn assign_updates_nearest_value() {
-    let outer = Env::new_root(Interner::shared());
-    outer.define("value", Object::Integer(1));
+    let mut interner = Interner::default();
+    let value = interner.intern("value");
+    let outer = Env::new_root();
+    outer.define_symbol(value, Object::Integer(1));
     let inner = Env::new(outer.clone());
-    inner.define("value", Object::Integer(2));
+    inner.define_symbol(value, Object::Integer(2));
 
-    assert_eq!(inner.assign("value", Object::Integer(3)), Ok(()));
-    assert_eq!(inner.get("value"), Some(Object::Integer(3)));
-    assert_eq!(outer.get("value"), Some(Object::Integer(1)));
+    assert_eq!(inner.assign_symbol(value, Object::Integer(3)), Ok(()));
+    assert_eq!(inner.get_symbol(value), Some(Object::Integer(3)));
+    assert_eq!(outer.get_symbol(value), Some(Object::Integer(1)));
 }
 
 #[test]
 fn constants_cannot_be_reassigned() {
-    let env = Env::new_root(Interner::shared());
-    env.define_const("fixed", Object::Integer(10));
+    let mut interner = Interner::default();
+    let fixed = interner.intern("fixed");
+    let env = Env::new_root();
+    env.define_const_symbol(fixed, Object::Integer(10));
 
     assert_eq!(
-        env.assign("fixed", Object::Integer(20)),
+        env.assign_symbol(fixed, Object::Integer(20)),
         Err(AssignError::Constant)
     );
-    assert_eq!(env.get("fixed"), Some(Object::Integer(10)));
+    assert_eq!(env.get_symbol(fixed), Some(Object::Integer(10)));
 }
 
 #[test]
 fn assign_at_respects_constant_flag() {
-    let outer = Env::new_root(Interner::shared());
-    outer.define_const("fixed", Object::Integer(10));
+    let mut interner = Interner::default();
+    let fixed = interner.intern("fixed");
+    let outer = Env::new_root();
+    outer.define_const_symbol(fixed, Object::Integer(10));
     let inner = Env::new(outer);
 
     assert_eq!(
-        inner.assign_at(1, "fixed", Object::Integer(20)),
+        inner.assign_symbol_at(1, fixed, Object::Integer(20)),
         Err(AssignError::Constant)
     );
 }

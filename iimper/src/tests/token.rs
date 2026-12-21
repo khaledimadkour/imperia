@@ -36,3 +36,24 @@ fn object_conversions_preserve_values() {
     );
     assert_eq!(Object::from(()), Object::Void);
 }
+
+#[test]
+fn object_equality_uses_value_and_identity_semantics() {
+    let left_array = Object::Array(std::rc::Rc::new(std::cell::RefCell::new(vec![
+        Object::Integer(1),
+    ])));
+    let right_array = Object::Array(std::rc::Rc::new(std::cell::RefCell::new(vec![
+        Object::Integer(1),
+    ])));
+    assert_eq!(left_array, right_array);
+
+    let foreign = ForeignValue::new(String::from("handle"));
+    assert_eq!(
+        Object::Foreign(foreign.clone()),
+        Object::Foreign(foreign.clone())
+    );
+    assert_ne!(
+        Object::Foreign(ForeignValue::new(String::from("handle"))),
+        Object::Foreign(ForeignValue::new(String::from("handle")))
+    );
+}

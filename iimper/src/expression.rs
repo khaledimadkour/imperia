@@ -1,6 +1,7 @@
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use crate::{
+    Symbol,
     datatype::{DataType, Path},
     statement::{Param, Statement},
     token::{Object, Token},
@@ -217,6 +218,21 @@ pub struct LambdaExpr {
 #[derive(PartialEq, Clone, Debug)]
 pub struct VariableExpr {
     pub name: Token,
+    pub symbol: Symbol,
+    pub slot: Cell<Option<usize>>,
+}
+
+impl VariableExpr {
+    pub fn from_token(name: Token) -> Self {
+        let symbol = name
+            .symbol()
+            .expect("variable token must have an interned symbol");
+        Self {
+            name,
+            symbol,
+            slot: Cell::new(None),
+        }
+    }
 }
 
 #[derive(PartialEq, Clone, Debug)]
