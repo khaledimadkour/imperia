@@ -364,7 +364,7 @@ impl Interpreter {
         let ordered = Self::order_statements(ast);
         let mut outcome = Ok(());
         for statement_value in ordered {
-            match self.execute(statement_value) {
+            match self.execute(&statement_value) {
                 Ok(_) => (),
                 Err(Error::ReturnSignal(_)) => (),
                 Err(error) => {
@@ -470,7 +470,7 @@ impl Interpreter {
 
     pub fn execute_in_env(
         &mut self,
-        statement: statement::Statement,
+        statement: &statement::Statement,
         environment: Env,
     ) -> Result<Object, Error> {
         let previous = std::mem::replace(&mut self.environment, environment);
@@ -488,7 +488,7 @@ impl Interpreter {
         self.prepare_pending_consts(&statements);
         let ordered = Self::order_statements(&statements);
         for stmnt in ordered {
-            match self.execute(stmnt) {
+            match self.execute(&stmnt) {
                 Ok(_) => (),
                 Err(Error::Runtime(e)) => {
                     imperia.runtime_error(*e);
@@ -728,7 +728,7 @@ impl Interpreter {
     pub fn execute_block(&mut self, block: &Block, environment: Env) -> Result<Object, Error> {
         let previous = std::mem::replace(&mut self.environment, environment);
         let mut result = Ok(Object::Void);
-        for statement in block.statements.clone() {
+        for statement in block.statements.iter() {
             match self.execute(statement) {
                 Ok(value) => result = Ok(value),
                 Err(err) => {
@@ -746,7 +746,7 @@ impl Interpreter {
         result
     }
 
-    fn execute(&mut self, statement: statement::Statement) -> Result<Object, Error> {
+    fn execute(&mut self, statement: &statement::Statement) -> Result<Object, Error> {
         statement.accept(self)
     }
 
@@ -1623,7 +1623,7 @@ impl Interpreter {
         let loop_env = Env::new(Some(self.environment.clone()));
         for item in items {
             loop_env.define(statement.name.lexeme().clone(), item);
-            match self.execute_in_env((*statement.body).clone(), loop_env.clone()) {
+            match self.execute_in_env(&statement.body, loop_env.clone()) {
                 Ok(_) => (),
                 Err(Error::BreakSignal) => break,
                 Err(Error::ContinueSignal) => continue,
@@ -2145,9 +2145,9 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_if_statement(&mut self, statement: &statement::If) -> Result<Object, Error> {
         if Self::is_truthy(&self.evaluate(&statement.condition)?) {
-            self.execute((*statement.then_branch).clone())
+            self.execute(&statement.then_branch)
         } else if let Some(else_branch) = &statement.else_branch {
-            self.execute((**else_branch).clone())
+            self.execute(&else_branch)
         } else {
             Ok(Object::Void)
         }
@@ -2162,11 +2162,11 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
                 for (name, value) in bindings {
                     arm_env.define(name, value);
                 }
-                return self.execute_in_env((*arm.body).clone(), arm_env);
+                return self.execute_in_env(&arm.body, arm_env);
             }
         }
         if let Some(otherwise_branch) = &statement.otherwise_branch {
-            return self.execute((**otherwise_branch).clone());
+            return self.execute(&otherwise_branch);
         }
         Ok(Object::Void)
     }
@@ -2178,7 +2178,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_while_statement(&mut self, statement: &statement::While) -> Result<Object, Error> {
         while Self::is_truthy(&self.evaluate(&statement.condition)?) {
-            match self.execute((*statement.body).clone()) {
+            match self.execute(&statement.body) {
                 Ok(_) => (),
                 Err(Error::BreakSignal) => break,
                 Err(Error::ContinueSignal) => continue,
@@ -2190,7 +2190,7 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
 
     fn visit_dowhile_statement(&mut self, statement: &statement::DoWhile) -> Result<Object, Error> {
         loop {
-            match self.execute((*statement.body).clone()) {
+            match self.execute(&statement.body) {
                 Ok(_) => (),
                 Err(Error::BreakSignal) => break,
                 Err(Error::ContinueSignal) => (),
@@ -2204,13 +2204,13 @@ impl statement::Visitor<Result<Object, Error>> for Interpreter {
     }
 
     fn visit_try_statement(&mut self, statement: &statement::Try) -> Result<Object, Error> {
-        match self.execute((*statement.block).clone()) {
+        match self.execute(&statement.block) {
             Ok(value) => Ok(value),
             Err(Error::ReturnSignal(value)) => Err(Error::ReturnSignal(value)),
             Err(Error::BreakSignal) => Err(Error::BreakSignal),
             Err(Error::ContinueSignal) => Err(Error::ContinueSignal),
             Err(error) => {
-                for catch in statement.catches.clone() {
+                for catch in &statement.catches {
                     let catch_type = Self::catch_datatype_key(&catch.datatype);
                     if Self::catch_matches(&catch_type, &error) {
                         return self.execute_catch(&catch, &error);
@@ -2535,7 +2535,7 @@ impl Interpreter {
         };
         let environment = Env::new(Some(self.environment.clone()));
         environment.define(catch.name.lexeme().clone(), bound);
-        self.execute_in_env((*catch.body).clone(), environment)
+        self.execute_in_env(&catch.body, environment)
     }
 }
 

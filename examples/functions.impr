@@ -1,0 +1,13 @@
+Program functions;
+
+Func factorial(value: Int): Int {
+    If (value <= 1) {
+        Return 1;
+    }
+    Return value * factorial(value - 1);
+}
+
+Func main(): Int {
+    Proclaim factorial(5);
+    Return factorial(5);
+}

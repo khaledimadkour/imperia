@@ -1,0 +1,9 @@
+Program edge_cases;
+
+Func main(): ([Int], Bool, Str) {
+    Let empty: [Int] = [1, 2][1..1];
+    Let text: Str = "é🦀x";
+    Let short_circuited: Bool = False And (1 / 0 == 0) Or True;
+    Proclaim (empty, short_circuited, `${text[0]}${text[0..2]}`);
+    Return (empty, short_circuited, `${text[0]}${text[0..2]}`);
+}

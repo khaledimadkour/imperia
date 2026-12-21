@@ -70,7 +70,7 @@ fn let_assignment_and_compound_assignment_update_globals() {
         initializer: Some(literal(Object::Integer(5))),
     });
 
-    assert_eq!(interpreter.execute(declaration).unwrap(), Object::Void);
+    assert_eq!(interpreter.execute(&declaration).unwrap(), Object::Void);
 
     let assignment = statement::Statement::Assign(Assign {
         target: Rc::new(Expression::Variable(VariableExpr {
@@ -80,7 +80,7 @@ fn let_assignment_and_compound_assignment_update_globals() {
         value: literal(Object::Integer(3)),
     });
 
-    assert_eq!(interpreter.execute(assignment).unwrap(), Object::Void);
+    assert_eq!(interpreter.execute(&assignment).unwrap(), Object::Void);
     assert_eq!(interpreter.globals.get("total"), Some(Object::Integer(8)));
 }
 
@@ -98,7 +98,7 @@ fn block_scope_does_not_leak_locals() {
 
     assert_eq!(
         interpreter
-            .execute(statement::Statement::Block(block))
+            .execute(&statement::Statement::Block(block))
             .unwrap(),
         Object::Void
     );

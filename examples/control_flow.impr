@@ -1,0 +1,16 @@
+Program control_flow;
+
+Func main(): Int {
+    Let total: Int = 0;
+    For value In 0..10 {
+        If (value == 3) {
+            Continue;
+        }
+        If (value == 7) {
+            Break;
+        }
+        total += value;
+    }
+    Proclaim total;
+    Return total;
+}

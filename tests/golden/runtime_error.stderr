@@ -1,0 +1,5 @@
+error: Division by zero.
+ --> examples/runtime_error.impr:6:17
+  |
+6 |     Proclaim 10 / zero;
+  |                 ^

@@ -1,0 +1,8 @@
+Program collections;
+
+Func main(): [Int] {
+    Let values: [Int] = [1, 2, 3, 4];
+    values[-1] = 9;
+    Proclaim values[1..-1];
+    Return values[1..-1];
+}

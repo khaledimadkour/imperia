@@ -1,0 +1,7 @@
+Program basics;
+
+Func main(): Int {
+    Let subtotal: Int = 1 + 2 * 3;
+    Proclaim subtotal + 12;
+    Return subtotal + 12;
+}

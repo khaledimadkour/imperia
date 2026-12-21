@@ -1,0 +1,7 @@
+Program runtime_error;
+
+Func main() {
+    Proclaim "before failure";
+    Let zero: Int = 0;
+    Proclaim 10 / zero;
+}
