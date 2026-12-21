@@ -20,6 +20,13 @@ fn token_span_is_preserved() {
 }
 
 #[test]
+fn token_length_uses_utf8_bytes() {
+    let token = Token::new(TokenType::Identifier, "é".to_string(), None, 1);
+
+    assert_eq!(token.length(), 2);
+}
+
+#[test]
 fn object_conversions_preserve_values() {
     assert_eq!(Object::from(42_i64), Object::Integer(42));
     assert_eq!(Object::from(true), Object::Boolean(true));

@@ -2,22 +2,16 @@ use super::*;
 use crate::lexer::Lexer;
 
 fn parse_source(source: &str) -> (Result<Vec<Statement>, ParseError>, bool) {
-    let mut imperia = Imperia {
-        is_repl: false,
-        had_error: false,
-        had_runtime_error: false,
-        script_dir: None,
-        sources: vec![],
-    };
+    let mut imperia = Imperia::new(false);
     let lexer = Lexer::new(source.chars().collect(), "<test>");
     let tokens = lexer.scan_tokens(&mut imperia);
-    if imperia.had_error {
-        return (Err(ParseError {}), true);
+    if imperia.had_error() {
+        return (Err(ParseError::new(None, "Lexer error.")), true);
     }
 
     let mut parser = Parser::new(tokens);
     let result = parser.parse(&mut imperia);
-    (result, imperia.had_error)
+    (result, imperia.had_error())
 }
 
 fn unwrap_parse(source: &str) -> Vec<Statement> {

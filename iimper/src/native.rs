@@ -9,7 +9,7 @@ use std::{
 use crate::{
     callable::Callable,
     datatype::{DataType, PrimitiveDataType},
-    error::{Error, RuntimeError},
+    error::{Diagnostic, ExecOutcome, RuntimeError},
     interpreter::Interpreter,
     token::{Object, Token},
     token_type::TokenType,
@@ -288,7 +288,7 @@ impl<T: IntoObject> IntoObject for Result<T, String> {
     }
 }
 
-impl<T: IntoObject> IntoObject for Result<T, Error> {
+impl<T: IntoObject> IntoObject for Result<T, ExecOutcome> {
     fn datatype() -> DataType {
         T::datatype()
     }
@@ -296,7 +296,10 @@ impl<T: IntoObject> IntoObject for Result<T, Error> {
     fn into_object(self) -> Result<Object, String> {
         match self {
             Ok(value) => value.into_object(),
-            Err(error) => Err(error.to_string()),
+            Err(ExecOutcome::Diagnostic(diagnostic)) => Err(diagnostic.to_string()),
+            Err(ExecOutcome::ControlFlow(_)) => {
+                Err("Native functions cannot return control-flow signals.".to_string())
+            }
         }
     }
 }
@@ -373,19 +376,25 @@ impl Callable for NativeFunction {
         self.params.len()
     }
 
-    fn call(&self, interpreter: &mut Interpreter, arguments: Vec<Object>) -> Result<Object, Error> {
+    fn call(
+        &self,
+        interpreter: &mut Interpreter,
+        arguments: Vec<Object>,
+    ) -> Result<Object, ExecOutcome> {
         if arguments.len() != self.params.len() {
-            return Err(Error::Runtime(Box::new(RuntimeError::new(
+            return Err(Diagnostic::Runtime(RuntimeError::new(
                 self.token(),
                 &format!(
                     "Expected {} argument(s) but got {}.",
                     self.params.len(),
                     arguments.len()
                 ),
-            ))));
+            ))
+            .into());
         }
-        (self.callback)(interpreter, arguments)
-            .map_err(|message| Error::Runtime(Box::new(RuntimeError::new(self.token(), &message))))
+        (self.callback)(interpreter, arguments).map_err(|message| {
+            Diagnostic::Runtime(RuntimeError::new(self.token(), &message)).into()
+        })
     }
 
     fn as_any(&self) -> &dyn Any {

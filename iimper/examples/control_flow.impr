@@ -1,0 +1,18 @@
+Program control_flow;
+
+Func main(): Int {
+    Let total: Int = 0;
+    For value In 0..10 {
+        Try {
+            If (value == 3) {
+                Continue;
+            }
+            If (value == 7) {
+                Break;
+            }
+        } Catch failure: RuntimeError {}
+        total += value;
+    }
+    Proclaim total;
+    Return total;
+}

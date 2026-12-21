@@ -5,7 +5,7 @@ use crate::{
     class::NativeInstance,
     datatype::DataType,
     environment::Env,
-    error::{Error, RuntimeError},
+    error::{ControlFlowSignal, Diagnostic, ExecOutcome, RuntimeError},
     statement,
     statement::{Param, Statement},
     token::Object,
@@ -21,7 +21,7 @@ pub struct Function {
 impl Function {
     pub fn bind(&self, instance: NativeInstance) -> Self {
         let environment = Env::new(Some(self.closure.clone()));
-        environment.define("Self".to_string(), Object::Instance(instance));
+        environment.define("Self".to_string(), Object::Instance(Box::new(instance)));
         Function {
             declaration: self.declaration.clone(),
             closure: environment,
@@ -33,12 +33,12 @@ impl Function {
         matches!(param.datatype, DataType::SelfType(_)) || param.name.lexeme() == "Self"
     }
 
-    fn bound_self(&self) -> Result<Object, Error> {
+    fn bound_self(&self) -> Result<Object, Diagnostic> {
         self.closure.get("Self").ok_or_else(|| {
-            Error::Runtime(Box::new(RuntimeError::new(
+            Diagnostic::Runtime(RuntimeError::new(
                 self.declaration.name.clone(),
                 "Undefined 'Self'.",
-            )))
+            ))
         })
     }
 }
@@ -56,7 +56,7 @@ impl Callable for Function {
         &self,
         interpreter: &mut crate::interpreter::Interpreter,
         arguments: Vec<crate::token::Object>,
-    ) -> Result<crate::token::Object, Error> {
+    ) -> Result<crate::token::Object, ExecOutcome> {
         let environment: Env = Env::new(Some(self.closure.clone()));
         let mut argument_index = 0;
         for param in &self.declaration.params {
@@ -64,46 +64,51 @@ impl Callable for Function {
                 continue;
             }
             let Some(argument) = arguments.get(argument_index) else {
-                return Err(Error::Runtime(Box::new(RuntimeError::new(
+                return Err(Diagnostic::Runtime(RuntimeError::new(
                     self.declaration.name.clone(),
                     "Wrong number of arguments.",
-                ))));
+                ))
+                .into());
             };
-            environment.define(param.name.lexeme().clone(), argument.clone());
+            environment.define(param.name.lexeme().to_owned(), argument.clone());
             argument_index += 1;
         }
         if argument_index != arguments.len() {
-            return Err(Error::Runtime(Box::new(RuntimeError::new(
+            return Err(Diagnostic::Runtime(RuntimeError::new(
                 self.declaration.name.clone(),
                 "Wrong number of arguments.",
-            ))));
+            ))
+            .into());
         }
 
         let result = match self.declaration.body.as_ref() {
             Statement::Block(block) => interpreter.execute_block(block, environment),
             Statement::Expr(expr) => interpreter.evaluate_in_env(&expr.expression, environment),
-            _ => Err(Error::Runtime(Box::new(RuntimeError::new(
+            _ => Err(Diagnostic::Runtime(RuntimeError::new(
                 self.declaration.name.clone(),
                 "Expect block.",
-            )))),
+            ))
+            .into()),
         };
 
-        match result {
-            Ok(value) => {
-                if self.is_initializer {
-                    self.bound_self()
-                } else {
-                    Ok(value)
-                }
+        let value = match result {
+            Ok(value) => value,
+            Err(ExecOutcome::ControlFlow(ControlFlowSignal::Return(value))) => value,
+            Err(ExecOutcome::ControlFlow(
+                ControlFlowSignal::Break | ControlFlowSignal::Continue,
+            )) => {
+                return Err(Diagnostic::Runtime(RuntimeError::new(
+                    self.declaration.name.clone(),
+                    "Loop control signal escaped function.",
+                ))
+                .into());
             }
-            Err(Error::ReturnSignal(value)) => {
-                if self.is_initializer {
-                    self.bound_self()
-                } else {
-                    Ok(*value)
-                }
-            }
-            Err(e) => Err(e),
+            Err(error) => return Err(error),
+        };
+        if self.is_initializer {
+            self.bound_self().map_err(Into::into)
+        } else {
+            Ok(value)
         }
     }
 

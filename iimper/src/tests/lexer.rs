@@ -2,16 +2,10 @@ use super::*;
 use crate::token_type::TokenType;
 
 fn scan(source: &str) -> (Vec<Token>, bool) {
-    let mut imperia = Imperia {
-        is_repl: false,
-        had_error: false,
-        had_runtime_error: false,
-        script_dir: None,
-        sources: vec![],
-    };
+    let mut imperia = Imperia::new(false);
     let lexer = Lexer::new(source.chars().collect(), "<test>");
     let tokens = lexer.scan_tokens(&mut imperia);
-    (tokens, imperia.had_error)
+    (tokens, imperia.had_error())
 }
 
 fn types_of(tokens: &[Token]) -> Vec<TokenType> {
@@ -166,6 +160,21 @@ fn tokens_carry_source_spans() {
     assert_eq!(tokens[3].column(), 9);
     assert_eq!(tokens[3].offset(), 8);
     assert_eq!(tokens[3].length(), 2);
+}
+
+#[test]
+fn unicode_token_spans_use_utf8_byte_offsets() {
+    let (tokens, _) = scan("éx = 2;");
+
+    assert_eq!(tokens[0].offset(), 0);
+    assert_eq!(tokens[0].length(), 3);
+    assert_eq!(tokens[1].offset(), 4);
+    assert_eq!(tokens[2].offset(), 6);
+
+    let (template_tokens, _) = scan("`é${x}`");
+    assert_eq!(template_tokens[1].offset(), 1);
+    assert_eq!(template_tokens[1].length(), 2);
+    assert_eq!(template_tokens[2].offset(), 3);
 }
 
 #[test]

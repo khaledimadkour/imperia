@@ -1,4 +1,3 @@
-
 mod callable;
 mod class;
 mod datatype;
@@ -16,27 +15,30 @@ mod statement;
 mod token;
 mod token_type;
 
+pub use interpreter::Interpreter;
+pub use native::{Module, NativeFunction};
+pub use token::{Object, Token};
+
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    error::{Error, RuntimeError, TypeError},
-    interpreter::Interpreter,
+    error::{Diagnostic, ExecOutcome, RuntimeError, TypeError},
     lexer::Lexer,
     parser::Parser,
     resolver::Resolver,
-    token::{SourceFile, Token},
+    token::SourceFile,
 };
 
 pub struct Imperia {
-    pub is_repl: bool,
-    pub had_error: bool,
-    pub had_runtime_error: bool,
+    is_repl: bool,
+    had_error: bool,
+    had_runtime_error: bool,
     script_dir: Option<PathBuf>,
     sources: Vec<Arc<SourceFile>>,
+    interpreter: Option<Interpreter>,
 }
 
 impl Imperia {
-
     pub fn new(is_repl: bool) -> Self {
         Self {
             is_repl,
@@ -44,15 +46,46 @@ impl Imperia {
             had_runtime_error: false,
             script_dir: None,
             sources: vec![],
+            interpreter: Some(Interpreter::new(is_repl)),
         }
+    }
+
+    pub fn is_repl(&self) -> bool {
+        self.is_repl
+    }
+
+    pub fn had_error(&self) -> bool {
+        self.had_error
+    }
+
+    pub fn had_runtime_error(&self) -> bool {
+        self.had_runtime_error
     }
 
     pub fn set_script_dir(&mut self, dir: Option<PathBuf>) {
         self.script_dir = dir;
     }
 
+    pub fn register_native_module(&mut self, module: Module) -> Result<(), String> {
+        self.interpreter
+            .as_mut()
+            .expect("interpreter is unavailable while running a script")
+            .register_native_module(module)
+    }
+
     /// Scans the tokens and outputs them using the Lexer
     pub fn run(&mut self, source: &str, name: &str) {
+        self.had_error = false;
+        self.had_runtime_error = false;
+        let mut interpreter = self
+            .interpreter
+            .take()
+            .expect("interpreter is already running a script");
+        self.run_with_interpreter(source, name, &mut interpreter);
+        self.interpreter = Some(interpreter);
+    }
+
+    fn run_with_interpreter(&mut self, source: &str, name: &str, interpreter: &mut Interpreter) {
         self.sources.clear();
         self.sources.push(Arc::new(SourceFile::new(name, source)));
         let lexer: Lexer = Lexer::new(source.chars().collect(), name);
@@ -68,21 +101,19 @@ impl Imperia {
                 return;
             }
         };
-        let mut interpreter: Interpreter = Interpreter::new(self.is_repl);
         if let Some(directory) = &self.script_dir {
             interpreter.add_library_root(directory.clone());
         }
-        let mut resolver: Resolver = Resolver::new(self, &mut interpreter);
+        let mut resolver: Resolver = Resolver::new(self, interpreter);
         resolver.resolve_statements(&statements);
         if self.had_error {
-            self.had_error = true;
             return;
         }
         if let Err(error) = interpreter.interpret(self, statements) {
             match error {
-                Error::Runtime(e) => self.runtime_error(*e),
-                Error::Type(e) => self.type_error(*e),
-                _ => (),
+                ExecOutcome::Diagnostic(Diagnostic::Runtime(e)) => self.runtime_error(e),
+                ExecOutcome::Diagnostic(Diagnostic::Type(e)) => self.type_error(e),
+                ExecOutcome::Diagnostic(Diagnostic::Parse(_)) | ExecOutcome::ControlFlow(_) => (),
             }
         }
     }
@@ -102,7 +133,7 @@ impl Imperia {
         self.had_error = true;
     }
 
-    fn token_error(&mut self, token: Token, message: &str) {
+    fn token_error(&mut self, token: &Token, message: &str) {
         let source = token.source().cloned();
         self.report_at(
             token.line(),
@@ -116,26 +147,24 @@ impl Imperia {
 
     fn runtime_error(&mut self, error: RuntimeError) {
         let RuntimeError { name, message, .. } = error;
-        let source = name.source().cloned();
         self.report_at(
-            name.line(),
-            Some(name.column()),
-            name.length(),
+            name.line,
+            Some(name.column),
+            name.length,
             &message,
-            source,
+            name.source,
         );
         self.had_runtime_error = true;
     }
 
     fn type_error(&mut self, error: TypeError) {
         let TypeError { name, message } = error;
-        let source = name.source().cloned();
         self.report_at(
-            name.line(),
-            Some(name.column()),
-            name.length(),
+            name.line,
+            Some(name.column),
+            name.length,
             &message,
-            source,
+            name.source,
         );
         self.had_runtime_error = true;
     }
@@ -194,7 +223,13 @@ impl Imperia {
             let width: usize = text
                 .chars()
                 .skip(column as usize - 1)
-                .take(length.max(1))
+                .scan(0, |bytes, character| {
+                    if *bytes >= length.max(1) {
+                        return None;
+                    }
+                    *bytes += character.len_utf8();
+                    Some(character)
+                })
                 .map(display_width)
                 .sum::<usize>()
                 .max(1);

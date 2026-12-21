@@ -5,11 +5,15 @@ use std::{
     rc::Rc,
 };
 
-use crate::{error::Error, interpreter::Interpreter, token::Object};
+use crate::{error::ExecOutcome, interpreter::Interpreter, token::Object};
 
 pub trait Callable: Debug + Display + Any {
     fn arity(&self) -> usize;
-    fn call(&self, interpreter: &mut Interpreter, arguments: Vec<Object>) -> Result<Object, Error>;
+    fn call(
+        &self,
+        interpreter: &mut Interpreter,
+        arguments: Vec<Object>,
+    ) -> Result<Object, ExecOutcome>;
     fn as_any(&self) -> &dyn Any;
 }
 

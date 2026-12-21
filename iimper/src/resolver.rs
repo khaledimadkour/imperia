@@ -246,7 +246,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn error(&mut self, token: &Token, message: impl AsRef<str>) {
-        self.imperia.token_error(token.clone(), message.as_ref());
+        self.imperia.token_error(token, message.as_ref());
     }
 
     fn begin_scope(&mut self) {
@@ -261,12 +261,12 @@ impl<'a> Resolver<'a> {
         if let Some(scope) = self.scopes.last_mut() {
             if scope.contains_key(name.lexeme()) {
                 self.imperia.token_error(
-                    name.clone(),
+                    name,
                     "Already a variable defined with this name in this scope.",
                 );
             }
             scope.insert(
-                name.lexeme().clone(),
+                name.lexeme().to_owned(),
                 VarInfo {
                     ty,
                     initialized: false,
@@ -281,7 +281,7 @@ impl<'a> Resolver<'a> {
                 info.initialized = true;
             } else {
                 scope.insert(
-                    name.lexeme().clone(),
+                    name.lexeme().to_owned(),
                     VarInfo {
                         ty: Ty::Unknown,
                         initialized: true,
@@ -307,7 +307,7 @@ impl<'a> Resolver<'a> {
         params
             .iter()
             .map(|param| GenericInfo {
-                name: param.name.lexeme().clone(),
+                name: param.name.lexeme().to_owned(),
                 bounds: param.bounds.iter().map(Self::path_key).collect(),
             })
             .collect()
@@ -316,7 +316,7 @@ impl<'a> Resolver<'a> {
     fn path_key(path: &Path) -> String {
         path.segments
             .iter()
-            .map(|t| t.lexeme().clone())
+            .map(|t| t.lexeme().to_owned())
             .collect::<Vec<_>>()
             .join(".")
     }
@@ -325,7 +325,7 @@ impl<'a> Resolver<'a> {
         let mut map = HashMap::new();
         for (index, param) in generics.iter().enumerate() {
             map.insert(
-                param.name.lexeme().clone(),
+                param.name.lexeme().to_owned(),
                 args.get(index).cloned().unwrap_or(Ty::Unknown),
             );
         }
@@ -335,7 +335,7 @@ impl<'a> Resolver<'a> {
     fn generic_placeholder_map(generics: &[GenericParam]) -> HashMap<String, Ty> {
         let mut map = HashMap::new();
         for param in generics {
-            let name = param.name.lexeme().clone();
+            let name = param.name.lexeme().to_owned();
             map.insert(name.clone(), Ty::Generic(name));
         }
         map
@@ -377,7 +377,7 @@ impl<'a> Resolver<'a> {
             );
             return;
         }
-        self.aliases.insert(name.lexeme().clone(), info);
+        self.aliases.insert(name.lexeme().to_owned(), info);
     }
 
     fn add_global(&mut self, name: &Token, symbol: GlobalSymbol) {
@@ -391,12 +391,12 @@ impl<'a> Resolver<'a> {
             );
             return;
         }
-        self.globals.insert(name.lexeme().clone(), symbol);
+        self.globals.insert(name.lexeme().to_owned(), symbol);
     }
 
     fn method_sig_from_function(func: &Function) -> FuncSigInfo {
         FuncSigInfo {
-            name: func.name.lexeme().clone(),
+            name: func.name.lexeme().to_owned(),
             generics: func.generics.clone(),
             params: func.params.clone(),
             return_type: func.return_type.clone(),
@@ -409,7 +409,7 @@ impl<'a> Resolver<'a> {
 
     fn method_sig_from_signature(sig: &FunctionSig) -> FuncSigInfo {
         FuncSigInfo {
-            name: sig.name.lexeme().clone(),
+            name: sig.name.lexeme().to_owned(),
             generics: sig.generics.clone(),
             params: sig.params.clone(),
             return_type: sig.return_type.clone(),
@@ -453,7 +453,7 @@ impl<'a> Resolver<'a> {
                         .collect();
                     let methods = self.predeclare_methods(&class.methods);
                     self.add_type(TypeInfo {
-                        name: class.name.lexeme().clone(),
+                        name: class.name.lexeme().to_owned(),
                         kind: TypeKind::Class,
                         generics: class.generics.clone(),
                         supertypes: class.supertypes.clone(),
@@ -467,7 +467,7 @@ impl<'a> Resolver<'a> {
                 Statement::Trait(trait_value) => {
                     let methods = self.predeclare_methods(&trait_value.methods);
                     self.add_type(TypeInfo {
-                        name: trait_value.name.lexeme().clone(),
+                        name: trait_value.name.lexeme().to_owned(),
                         kind: TypeKind::Trait,
                         generics: trait_value.generics.clone(),
                         supertypes: trait_value.supertypes.clone(),
@@ -489,7 +489,7 @@ impl<'a> Resolver<'a> {
                         })
                         .collect();
                     self.add_type(TypeInfo {
-                        name: struct_value.name.lexeme().clone(),
+                        name: struct_value.name.lexeme().to_owned(),
                         kind: TypeKind::Struct,
                         generics: struct_value.generics.clone(),
                         supertypes: vec![],
@@ -510,7 +510,7 @@ impl<'a> Resolver<'a> {
                         })
                         .collect();
                     self.add_type(TypeInfo {
-                        name: enum_value.name.lexeme().clone(),
+                        name: enum_value.name.lexeme().to_owned(),
                         kind: TypeKind::Enum,
                         generics: enum_value.generics.clone(),
                         supertypes: vec![],
@@ -570,7 +570,7 @@ impl<'a> Resolver<'a> {
     fn validate_generic_list(&mut self, params: &[GenericParam]) {
         let mut seen = HashSet::new();
         for param in params {
-            if !seen.insert(param.name.lexeme().clone()) {
+            if !seen.insert(param.name.lexeme().to_owned()) {
                 self.error(
                     &param.name,
                     format!("Duplicate generic parameter '{}'.", param.name.lexeme()),
@@ -881,7 +881,7 @@ impl<'a> Resolver<'a> {
                     let mut alias_map = HashMap::new();
                     for (index, generic) in alias.generics.iter().enumerate() {
                         alias_map.insert(
-                            generic.name.lexeme().clone(),
+                            generic.name.lexeme().to_owned(),
                             resolved_args.get(index).cloned().unwrap_or(Ty::Unknown),
                         );
                     }
@@ -1154,7 +1154,7 @@ impl<'a> Resolver<'a> {
                     let mut alias_generics = generics.clone();
                     for (index, generic) in alias.generics.iter().enumerate() {
                         alias_generics.insert(
-                            generic.name.lexeme().clone(),
+                            generic.name.lexeme().to_owned(),
                             converted_args.get(index).cloned().unwrap_or(Ty::Unknown),
                         );
                     }
@@ -1218,7 +1218,7 @@ impl<'a> Resolver<'a> {
     fn sig_to_func_ty(&mut self, sig: &FuncSigInfo, outer_generics: &HashMap<String, Ty>) -> Ty {
         let mut map = outer_generics.clone();
         for generic in &sig.generics {
-            let name = generic.name.lexeme().clone();
+            let name = generic.name.lexeme().to_owned();
             map.insert(name.clone(), Ty::Generic(name));
         }
         let saved_suppress = self.suppress_bounds;
@@ -1448,8 +1448,12 @@ impl<'a> Resolver<'a> {
         };
         let args = Self::pad_args(&info, type_args);
         for field in &info.fields {
-            if !provided.contains(field.name.lexeme()) && !missing.contains(field.name.lexeme()) {
-                missing.push(field.name.lexeme().clone());
+            if !provided.contains(field.name.lexeme())
+                && !missing
+                    .iter()
+                    .any(|name| name.as_str() == field.name.lexeme())
+            {
+                missing.push(field.name.lexeme().to_owned());
             }
         }
         if matches!(info.kind, TypeKind::Class | TypeKind::Trait) {
@@ -1542,7 +1546,7 @@ impl<'a> Resolver<'a> {
                 MemberAccess {
                     ty: Ty::EnumCtor(
                         type_name.clone(),
-                        variant.name.lexeme().clone(),
+                        variant.name.lexeme().to_owned(),
                         field_tys,
                         Self::generic_infos(&info.generics),
                     ),
@@ -1913,7 +1917,7 @@ impl<'a> Resolver<'a> {
         self.current_pure = purity == Purity::Pure;
         self.current_callable_token = Some(token.clone());
         for generic in generics {
-            let name = generic.name.lexeme().clone();
+            let name = generic.name.lexeme().to_owned();
             self.generics
                 .insert(name.clone(), Ty::Generic(name.clone()));
             self.generic_bounds
@@ -2340,7 +2344,7 @@ impl<'a> Resolver<'a> {
                 let placeholder_args: Vec<Ty> = info
                     .generics
                     .iter()
-                    .map(|g| Ty::Generic(g.name.lexeme().clone()))
+                    .map(|g| Ty::Generic(g.name.lexeme().to_owned()))
                     .collect();
                 if info.kind == TypeKind::Struct {
                     let arg_tys: Vec<Ty> =
@@ -2397,7 +2401,7 @@ impl<'a> Resolver<'a> {
                     let mut allowed: HashSet<String> = info
                         .generics
                         .iter()
-                        .map(|g| g.name.lexeme().clone())
+                        .map(|g| g.name.lexeme().to_owned())
                         .collect();
                     for generic in &func.generics {
                         allowed.insert(generic.name.clone());
@@ -2495,7 +2499,7 @@ impl<'a> Resolver<'a> {
             .enumerate()
             .map(|(index, generic)| {
                 (
-                    generic.name.lexeme().clone(),
+                    generic.name.lexeme().to_owned(),
                     Ty::Generic(format!("$T{}", index)),
                 )
             })
@@ -2511,7 +2515,7 @@ impl<'a> Resolver<'a> {
             .enumerate()
             .map(|(index, generic)| {
                 (
-                    generic.name.lexeme().clone(),
+                    generic.name.lexeme().to_owned(),
                     args.get(index).cloned().unwrap_or(Ty::Unknown),
                 )
             })
@@ -2526,7 +2530,7 @@ impl<'a> Resolver<'a> {
         let mut map = type_map.clone();
         for (index, generic) in sig.generics.iter().enumerate() {
             map.insert(
-                generic.name.lexeme().clone(),
+                generic.name.lexeme().to_owned(),
                 Ty::Generic(format!("$M{}", index)),
             );
         }
@@ -2907,7 +2911,7 @@ impl<'a> Resolver<'a> {
                     if self.enum_name_for_key(&prefix_key).as_deref() == Some(subject_enum)
                         && let Some(variant) = capture.path.segments.last()
                     {
-                        covered.insert(variant.lexeme().clone());
+                        covered.insert(variant.lexeme().to_owned());
                     }
                 }
             }
@@ -2916,7 +2920,7 @@ impl<'a> Resolver<'a> {
                     .name
                     .segments
                     .last()
-                    .map(|token| token.lexeme().clone())
+                    .map(|token| token.lexeme().to_owned())
                     .unwrap_or_default();
                 if variant.name.segments.len() >= 2 {
                     let prefix = Path {
@@ -2932,7 +2936,7 @@ impl<'a> Resolver<'a> {
                     .map(|info| {
                         info.variants
                             .iter()
-                            .any(|v| v.name.lexeme() == &variant_name)
+                            .any(|v| v.name.lexeme() == variant_name)
                     })
                     .unwrap_or(false)
                 {
@@ -3179,7 +3183,7 @@ impl<'a> Resolver<'a> {
                 } else {
                     let variant_name = segments
                         .last()
-                        .map(|t| t.lexeme().clone())
+                        .map(|t| t.lexeme().to_owned())
                         .unwrap_or_default();
                     let subject_enum = match subject_ty {
                         Ty::Named(name, _)
@@ -3197,7 +3201,7 @@ impl<'a> Resolver<'a> {
                             .map(|info| {
                                 info.variants
                                     .iter()
-                                    .any(|v| v.name.lexeme() == &variant_name)
+                                    .any(|v| v.name.lexeme() == variant_name)
                             })
                             .unwrap_or(false);
                         if has_variant {
@@ -3221,7 +3225,7 @@ impl<'a> Resolver<'a> {
                                 && info
                                     .variants
                                     .iter()
-                                    .any(|v| v.name.lexeme() == &variant_name)
+                                    .any(|v| v.name.lexeme() == variant_name)
                             {
                                 if found.is_none() {
                                     found = Some(info.name.clone());
@@ -3294,7 +3298,7 @@ impl<'a> Resolver<'a> {
                     .enumerate()
                     .map(|(index, generic)| {
                         (
-                            generic.name.lexeme().clone(),
+                            generic.name.lexeme().to_owned(),
                             generic_args.get(index).cloned().unwrap_or(Ty::Unknown),
                         )
                     })
@@ -3358,8 +3362,8 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
         expression: &expression::CommaExpr,
     ) -> Ty {
         let mut last = Ty::Void;
-        for expr in expression.expressions.clone() {
-            last = self.check_expr(&expr);
+        for expr in expression.expressions.iter() {
+            last = self.check_expr(expr);
         }
         last
     }
@@ -3470,7 +3474,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
     ) -> Ty {
         let callee_ty = self.check_expr(&expression.callee);
         let callee_name = Self::expression_token(&expression.callee)
-            .map(|token| token.lexeme().clone())
+            .map(|token| token.lexeme().to_owned())
             .unwrap_or_else(|| "function".to_string());
         match callee_ty {
             Ty::Func(func) => self.check_func_call(
@@ -3763,28 +3767,28 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
             None => info
                 .generics
                 .iter()
-                .map(|g| Ty::Generic(g.name.lexeme().clone()))
+                .map(|g| Ty::Generic(g.name.lexeme().to_owned()))
                 .collect(),
         };
         let mut allowed: HashSet<String> = if template_args.is_some() {
             inference_generics
                 .iter()
-                .map(|g| g.name.lexeme().clone())
+                .map(|g| g.name.lexeme().to_owned())
                 .collect()
         } else {
             info.generics
                 .iter()
-                .map(|g| g.name.lexeme().clone())
+                .map(|g| g.name.lexeme().to_owned())
                 .collect()
         };
         for generic in &info.generics {
-            allowed.insert(generic.name.lexeme().clone());
+            allowed.insert(generic.name.lexeme().to_owned());
         }
         let mut generic_map = HashMap::new();
         let mut checks: Vec<(Ty, Ty, Token, String)> = vec![];
         let mut provided_fields = HashSet::new();
         for field in &expression.fields {
-            if !provided_fields.insert(field.name.lexeme().clone()) {
+            if !provided_fields.insert(field.name.lexeme().to_owned()) {
                 self.error(
                     &field.name,
                     format!(
@@ -3822,7 +3826,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
                     field_ty,
                     value_ty,
                     field.name.clone(),
-                    field.name.lexeme().clone(),
+                    field.name.lexeme().to_owned(),
                 ));
             } else {
                 self.error(
@@ -3864,7 +3868,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
         if template_args.is_some() {
             let mut alias_map = HashMap::new();
             for generic in &inference_generics {
-                let name = generic.name.lexeme().clone();
+                let name = generic.name.lexeme().to_owned();
                 let actual = generic_map.get(&name).cloned().unwrap_or(Ty::Unknown);
                 alias_map.insert(name, actual);
             }
@@ -4225,7 +4229,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                 Some(kind) => {
                     let synthetic = Token::new(
                         kind,
-                        statement.operator.lexeme().clone(),
+                        statement.operator.lexeme().to_owned(),
                         statement.operator.literal().clone(),
                         statement.operator.line(),
                     );
@@ -4319,7 +4323,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                     .variants
                     .iter()
                     .filter(|variant| !covered.contains(variant.name.lexeme()))
-                    .map(|variant| variant.name.lexeme().clone())
+                    .map(|variant| variant.name.lexeme().to_owned())
                     .collect();
                 if !missing.is_empty() {
                     self.error(
@@ -4518,7 +4522,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         let module_ty = match self.module_exports_for(statement) {
             Some(exports) => {
                 self.install_module(&exports, std::slice::from_ref(&alias_token));
-                Ty::Named(alias_token.lexeme().clone(), vec![])
+                Ty::Named(alias_token.lexeme().to_owned(), vec![])
             }
             None => Ty::Unknown,
         };
@@ -4545,7 +4549,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
     }
 
     fn visit_alias_statement(&mut self, statement: &statement::Alias) -> Ty {
-        let key = statement.name.lexeme().clone();
+        let key = statement.name.lexeme().to_owned();
         let saved_generics = self.generics.clone();
         let saved_bounds = self.generic_bounds.clone();
         if let Some(alias) = self.aliases.get(&key).cloned() {
@@ -4554,7 +4558,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
             self.generic_bounds = HashMap::new();
             for generic in &alias.generics {
                 self.generic_bounds.insert(
-                    generic.name.lexeme().clone(),
+                    generic.name.lexeme().to_owned(),
                     generic.bounds.iter().map(Self::path_key).collect(),
                 );
             }
@@ -4566,7 +4570,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
             self.generic_bounds = HashMap::new();
             for generic in &statement.generics {
                 self.generic_bounds.insert(
-                    generic.name.lexeme().clone(),
+                    generic.name.lexeme().to_owned(),
                     generic.bounds.iter().map(Self::path_key).collect(),
                 );
             }
@@ -4619,11 +4623,11 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         let saved_return = self.current_return_type.clone();
         let saved_scopes = std::mem::take(&mut self.scopes);
 
-        let name = statement.name.lexeme().clone();
+        let name = statement.name.lexeme().to_owned();
         let placeholder_args: Vec<Ty> = statement
             .generics
             .iter()
-            .map(|g| Ty::Generic(g.name.lexeme().clone()))
+            .map(|g| Ty::Generic(g.name.lexeme().to_owned()))
             .collect();
         self.current_class_name = Some(name.clone());
         self.current_type_kind = Some(TypeKind::Class);
@@ -4633,7 +4637,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         self.generics = HashMap::new();
         self.generic_bounds = HashMap::new();
         for generic in &statement.generics {
-            let generic_name = generic.name.lexeme().clone();
+            let generic_name = generic.name.lexeme().to_owned();
             self.generics
                 .insert(generic_name.clone(), Ty::Generic(generic_name.clone()));
             self.generic_bounds.insert(
@@ -4644,7 +4648,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
 
         let mut seen_fields = HashSet::new();
         for field in &statement.fields {
-            if !seen_fields.insert(field.name.lexeme().clone()) {
+            if !seen_fields.insert(field.name.lexeme().to_owned()) {
                 self.error(
                     &field.name,
                     format!("Duplicate field '{}'.", field.name.lexeme()),
@@ -4656,7 +4660,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         for method in &statement.methods {
             match method {
                 Statement::Function(func) => {
-                    if !seen_methods.insert(func.name.lexeme().clone()) {
+                    if !seen_methods.insert(func.name.lexeme().to_owned()) {
                         self.error(
                             &func.name,
                             format!("Duplicate method '{}'.", func.name.lexeme()),
@@ -4672,7 +4676,9 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                         );
                     }
                 }
-                Statement::FunctionSig(sig) if !seen_methods.insert(sig.name.lexeme().clone()) => {
+                Statement::FunctionSig(sig)
+                    if !seen_methods.insert(sig.name.lexeme().to_owned()) =>
+                {
                     self.error(
                         &sig.name,
                         format!("Duplicate method '{}'.", sig.name.lexeme()),
@@ -4761,11 +4767,11 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         let saved_return = self.current_return_type.clone();
         let saved_scopes = std::mem::take(&mut self.scopes);
 
-        let name = statement.name.lexeme().clone();
+        let name = statement.name.lexeme().to_owned();
         let placeholder_args: Vec<Ty> = statement
             .generics
             .iter()
-            .map(|g| Ty::Generic(g.name.lexeme().clone()))
+            .map(|g| Ty::Generic(g.name.lexeme().to_owned()))
             .collect();
         self.current_class_name = Some(name.clone());
         self.current_type_kind = Some(TypeKind::Trait);
@@ -4775,7 +4781,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         self.generics = HashMap::new();
         self.generic_bounds = HashMap::new();
         for generic in &statement.generics {
-            let generic_name = generic.name.lexeme().clone();
+            let generic_name = generic.name.lexeme().to_owned();
             self.generics
                 .insert(generic_name.clone(), Ty::Generic(generic_name.clone()));
             self.generic_bounds.insert(
@@ -4810,7 +4816,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         for method in &statement.methods {
             match method {
                 Statement::Function(func) => {
-                    if !seen_methods.insert(func.name.lexeme().clone()) {
+                    if !seen_methods.insert(func.name.lexeme().to_owned()) {
                         self.error(
                             &func.name,
                             format!("Duplicate method '{}'.", func.name.lexeme()),
@@ -4831,7 +4837,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                     }
                 }
                 Statement::FunctionSig(sig) => {
-                    if !seen_methods.insert(sig.name.lexeme().clone()) {
+                    if !seen_methods.insert(sig.name.lexeme().to_owned()) {
                         self.error(
                             &sig.name,
                             format!("Duplicate method '{}'.", sig.name.lexeme()),
@@ -4866,7 +4872,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         self.generics = HashMap::new();
         self.generic_bounds = HashMap::new();
         for generic in &statement.generics {
-            let name = generic.name.lexeme().clone();
+            let name = generic.name.lexeme().to_owned();
             self.generics
                 .insert(name.clone(), Ty::Generic(name.clone()));
             self.generic_bounds
@@ -4874,7 +4880,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         }
         let mut seen = HashSet::new();
         for field in &statement.fields {
-            if !seen.insert(field.name.lexeme().clone()) {
+            if !seen.insert(field.name.lexeme().to_owned()) {
                 self.error(
                     &field.name,
                     format!("Duplicate field '{}'.", field.name.lexeme()),
@@ -4893,7 +4899,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         self.generics = HashMap::new();
         self.generic_bounds = HashMap::new();
         for generic in &statement.generics {
-            let name = generic.name.lexeme().clone();
+            let name = generic.name.lexeme().to_owned();
             self.generics
                 .insert(name.clone(), Ty::Generic(name.clone()));
             self.generic_bounds
@@ -4901,7 +4907,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         }
         let mut seen = HashSet::new();
         for variant in &statement.variants {
-            if !seen.insert(variant.name.lexeme().clone()) {
+            if !seen.insert(variant.name.lexeme().to_owned()) {
                 self.error(
                     &variant.name,
                     format!("Duplicate variant '{}'.", variant.name.lexeme()),
@@ -4947,7 +4953,7 @@ impl<'a> Resolver<'a> {
             .path
             .segments
             .iter()
-            .map(|token| token.lexeme().clone())
+            .map(|token| token.lexeme().to_owned())
             .collect::<Vec<_>>()
             .join(".");
         let path_token = statement
@@ -5118,7 +5124,7 @@ impl<'a> Resolver<'a> {
         for length in (1..=path.segments.len()).rev() {
             let key = path.segments[..length]
                 .iter()
-                .map(|token| token.lexeme().clone())
+                .map(|token| token.lexeme().to_owned())
                 .collect::<Vec<_>>()
                 .join(".");
             if let Some(prefix) = rewrite.get(&key) {
@@ -5209,7 +5215,7 @@ impl<'a> Resolver<'a> {
     fn install_module(&mut self, exports: &ModuleExports, prefix: &[Token]) {
         let module_key = prefix
             .iter()
-            .map(|token| token.lexeme().clone())
+            .map(|token| token.lexeme().to_owned())
             .collect::<Vec<_>>()
             .join(".");
         let mut rewrite: HashMap<String, Vec<Token>> = HashMap::new();
@@ -5293,7 +5299,7 @@ impl<'a> Resolver<'a> {
         let saved_generics = self.generics.clone();
         let saved_bounds = self.generic_bounds.clone();
         for generic in generics {
-            let name = generic.name.lexeme().clone();
+            let name = generic.name.lexeme().to_owned();
             self.generics
                 .insert(name.clone(), Ty::Generic(name.clone()));
             self.generic_bounds
@@ -5304,7 +5310,7 @@ impl<'a> Resolver<'a> {
             if Self::is_self_param(param) {
                 continue;
             }
-            if !seen.insert(param.name.lexeme().clone()) {
+            if !seen.insert(param.name.lexeme().to_owned()) {
                 self.error(
                     &param.name,
                     format!("Duplicate parameter '{}'.", param.name.lexeme()),

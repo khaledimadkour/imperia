@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     callable::Callable,
-    error::{Error, RuntimeError},
+    error::{Diagnostic, ExecOutcome, RuntimeError},
     function::Function,
     token::{Object, Token},
 };
@@ -71,14 +71,14 @@ impl Callable for NativeClass {
         &self,
         interpreter: &mut crate::interpreter::Interpreter,
         arguments: Vec<crate::token::Object>,
-    ) -> Result<crate::token::Object, crate::error::Error> {
+    ) -> Result<crate::token::Object, crate::error::ExecOutcome> {
         let instance = NativeInstance::new(self.clone());
         if let Some(initializer) = self.find_method("init") {
             initializer
                 .bind(instance.clone())
                 .call(interpreter, arguments)?;
         }
-        Ok(crate::token::Object::Instance(instance))
+        Ok(crate::token::Object::Instance(Box::new(instance)))
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -122,7 +122,7 @@ impl NativeInstance {
         }
     }
 
-    pub fn get(&self, name: &Token) -> Result<Object, Error> {
+    pub fn get(&self, name: &Token) -> Result<Object, ExecOutcome> {
         if let Some(value) = self.fields.borrow().get(name.lexeme()) {
             return Ok(value.clone());
         }
@@ -132,21 +132,23 @@ impl NativeInstance {
                 func: Rc::new(bound),
             }));
         }
-        Err(Error::Runtime(Box::new(RuntimeError::new(
+        Err(Diagnostic::Runtime(RuntimeError::new(
             name.clone(),
             &format!("Undefined property '{}'.", name.lexeme()),
-        ))))
+        ))
+        .into())
     }
 
-    pub fn set(&self, name: &Token, value: Object) -> Result<(), Error> {
+    pub fn set(&self, name: &Token, value: Object) -> Result<(), ExecOutcome> {
         let mut fields = self.fields.borrow_mut();
         if !fields.contains_key(name.lexeme()) && !self.class.has_field(name.lexeme()) {
-            return Err(Error::Runtime(Box::new(RuntimeError::new(
+            return Err(Diagnostic::Runtime(RuntimeError::new(
                 name.clone(),
                 &format!("Undefined property '{}'.", name.lexeme()),
-            ))));
+            ))
+            .into());
         }
-        fields.insert(name.lexeme().clone(), value);
+        fields.insert(name.lexeme().to_string(), value);
         Ok(())
     }
 

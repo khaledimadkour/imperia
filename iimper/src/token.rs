@@ -17,7 +17,7 @@ pub struct Token {
 
 impl Token {
     pub fn new(token_type: TokenType, lexeme: String, literal: Option<Object>, line: u32) -> Self {
-        let length = lexeme.chars().count();
+        let length = lexeme.len();
         Self {
             token_type,
             lexeme,
@@ -30,6 +30,7 @@ impl Token {
         }
     }
 
+    /// Constructs a token with a UTF-8 byte offset and length.
     pub fn with_span(
         token_type: TokenType,
         lexeme: String,
@@ -64,7 +65,7 @@ impl Token {
         self.token_type
     }
 
-    pub fn lexeme(&self) -> &String {
+    pub fn lexeme(&self) -> &str {
         &self.lexeme
     }
 
@@ -80,11 +81,13 @@ impl Token {
         self.column
     }
 
+    /// Returns the token's UTF-8 byte offset within its source.
     #[allow(dead_code)]
     pub fn offset(&self) -> usize {
         self.offset
     }
 
+    /// Returns the token's UTF-8 byte length.
     pub fn length(&self) -> usize {
         self.length
     }
@@ -133,7 +136,7 @@ pub enum Object {
     Array(Rc<RefCell<Vec<Object>>>),
     Tuple(Rc<RefCell<Vec<Object>>>),
     Callable(CallableObject),
-    Instance(NativeInstance),
+    Instance(Box<NativeInstance>),
     EnumType(Rc<EnumDef>),
     EnumConstructor(Rc<EnumDef>, String),
     EnumValue(Rc<EnumValue>),

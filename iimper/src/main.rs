@@ -1,4 +1,8 @@
-use std::{env, fs, io::{self, ErrorKind, Write}, process::exit};
+use std::{
+    env, fs,
+    io::{self, ErrorKind, Write},
+    process::exit,
+};
 
 use iimper::Imperia;
 
@@ -17,13 +21,14 @@ fn main() {
     }
 }
 
-
 /// Runs the Imperia file
 fn run_file(path: &str) {
     let mut imperia = Imperia::new(false);
-    imperia.set_script_dir(std::path::Path::new(path)
-        .parent()
-        .map(|parent| parent.to_path_buf()));
+    imperia.set_script_dir(
+        std::path::Path::new(path)
+            .parent()
+            .map(|parent| parent.to_path_buf()),
+    );
     let contents = match fs::read_to_string(path) {
         Ok(c) => c,
         Err(e) => {
@@ -38,10 +43,10 @@ fn run_file(path: &str) {
     };
     imperia.run(&contents, path);
 
-    if imperia.had_runtime_error {
+    if imperia.had_runtime_error() {
         exit(70); /* Sysexit code EX_SOFTWARE */
     }
-    if imperia.had_error {
+    if imperia.had_error() {
         exit(65); /* Sysexit code EX_DATAERR */
     }
 }
@@ -61,6 +66,5 @@ fn run_prompt() {
         };
 
         imperia.run(&line, "<stdin>");
-        imperia.had_error = false;
     }
 }

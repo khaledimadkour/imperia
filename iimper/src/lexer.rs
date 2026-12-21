@@ -9,6 +9,7 @@ use crate::{
 /// A Lexer holds the internal state while processing the text to recognise and extract the tokens
 pub struct Lexer {
     source: Vec<char>,
+    byte_offsets: Vec<usize>,
     tokens: Vec<Token>,
     start: usize,
     current: usize,
@@ -21,9 +22,17 @@ impl Lexer {
     /// Creates a lexer whose tokens remember which file they came from.
     pub fn new(source: Vec<char>, name: &str) -> Self {
         let text: String = source.iter().collect();
+        let mut byte_offsets = Vec::with_capacity(source.len() + 1);
+        let mut byte_offset = 0;
+        for character in &source {
+            byte_offsets.push(byte_offset);
+            byte_offset += character.len_utf8();
+        }
+        byte_offsets.push(byte_offset);
         let source_file = Arc::new(SourceFile::new(name, text));
         Lexer {
             source,
+            byte_offsets,
             tokens: vec![],
             start: 0,
             current: 0,
@@ -84,7 +93,7 @@ impl Lexer {
             TokenSpan {
                 line: self.line,
                 column: self.column_at(self.current),
-                offset: self.current,
+                offset: self.byte_offset_at(self.current),
                 length: 0,
             },
         ));
@@ -329,7 +338,7 @@ impl Lexer {
             }
             let c = self.advance();
             if c == '`' {
-                self.push_template_text(text);
+                self.push_template_text(text, self.current.saturating_sub(1));
                 self.tokens.push(self.make_token(
                     TokenType::TemplateEnd,
                     "`".to_string(),
@@ -337,7 +346,7 @@ impl Lexer {
                     TokenSpan {
                         line: self.line,
                         column: self.column_at(self.current.saturating_sub(1)),
-                        offset: self.current.saturating_sub(1),
+                        offset: self.byte_offset_at(self.current.saturating_sub(1)),
                         length: 1,
                     },
                 ));
@@ -346,7 +355,7 @@ impl Lexer {
             }
             if c == '$' && self.lookahead() == '{' {
                 self.advance();
-                self.push_template_text(text);
+                self.push_template_text(text, self.current.saturating_sub(2));
                 self.tokens.push(self.make_token(
                     TokenType::InterpolationStart,
                     "${".to_string(),
@@ -354,7 +363,7 @@ impl Lexer {
                     TokenSpan {
                         line: self.line,
                         column: self.column_at(self.current.saturating_sub(2)),
-                        offset: self.current.saturating_sub(2),
+                        offset: self.byte_offset_at(self.current.saturating_sub(2)),
                         length: 2,
                     },
                 ));
@@ -416,9 +425,10 @@ impl Lexer {
         }
     }
 
-    fn push_template_text(&mut self, text: String) {
+    fn push_template_text(&mut self, text: String, end: usize) {
         if !text.is_empty() {
-            let length = text.chars().count();
+            let offset = self.byte_offset_at(self.start);
+            let length = self.byte_offset_at(end) - offset;
             self.tokens.push(self.make_token(
                 TokenType::TemplateText,
                 text.clone(),
@@ -426,7 +436,7 @@ impl Lexer {
                 TokenSpan {
                     line: self.line,
                     column: self.column_at(self.start),
-                    offset: self.start,
+                    offset,
                     length,
                 },
             ));
@@ -519,8 +529,8 @@ impl Lexer {
                     TokenSpan {
                         line: self.line,
                         column: self.column_at(self.start),
-                        offset: self.start,
-                        length: self.current - self.start,
+                        offset: self.byte_offset_at(self.start),
+                        length: self.byte_offset_at(self.current) - self.byte_offset_at(self.start),
                     },
                 ));
                 return;
@@ -633,11 +643,16 @@ impl Lexer {
             TokenSpan {
                 line: self.line,
                 column,
-                offset: self.start,
-                length: self.current - self.start,
+                offset: self.byte_offset_at(self.start),
+                length: self.byte_offset_at(self.current) - self.byte_offset_at(self.start),
             },
         ));
     }
+
+    fn byte_offset_at(&self, character_index: usize) -> usize {
+        self.byte_offsets[character_index]
+    }
+
     fn is_at_end(&self) -> bool {
         self.current >= self.source.len()
     }

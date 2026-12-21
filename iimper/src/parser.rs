@@ -80,9 +80,9 @@ impl Parser {
         }
     }
 
-    fn error(imperia: &mut Imperia, token: Token, message: &str) -> ParseError {
+    fn error(imperia: &mut Imperia, token: &Token, message: &str) -> ParseError {
         imperia.token_error(token, message);
-        ParseError {}
+        ParseError::new(Some(token.clone()), message)
     }
 
     fn expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
@@ -93,40 +93,40 @@ impl Parser {
         if self.check(TokenType::LeftBrace) {
             return self.block_statement(imperia);
         }
-        if self.match_next(vec![TokenType::Let]) {
+        if self.match_next(&[TokenType::Let]) {
             return self.let_statement(imperia);
         }
-        if self.match_next(vec![TokenType::Proclaim]) {
+        if self.match_next(&[TokenType::Proclaim]) {
             return self.proclaim_statement(imperia);
         }
-        if self.match_next(vec![TokenType::If]) {
+        if self.match_next(&[TokenType::If]) {
             return self.if_statement(imperia);
         }
-        if self.match_next(vec![TokenType::Case]) {
+        if self.match_next(&[TokenType::Case]) {
             return self.case_statement(imperia);
         }
-        if self.match_next(vec![TokenType::For]) {
+        if self.match_next(&[TokenType::For]) {
             return self.for_statement(imperia);
         }
-        if self.match_next(vec![TokenType::While]) {
+        if self.match_next(&[TokenType::While]) {
             return self.while_statement(imperia);
         }
-        if self.match_next(vec![TokenType::Do]) {
+        if self.match_next(&[TokenType::Do]) {
             return self.do_statement(imperia);
         }
-        if self.match_next(vec![TokenType::Try]) {
+        if self.match_next(&[TokenType::Try]) {
             return self.try_statement(imperia);
         }
         if self.check(TokenType::Return) {
             return self.return_statement(imperia);
         }
-        if self.match_next(vec![TokenType::Continue]) {
-            let keyword = self.previous();
-            return self.continue_statement(keyword, imperia);
+        if self.match_next(&[TokenType::Continue]) {
+            let keyword = self.previous().clone();
+            return self.continue_statement(&keyword, imperia);
         }
-        if self.match_next(vec![TokenType::Break]) {
-            let keyword = self.previous();
-            return self.break_statement(keyword, imperia);
+        if self.match_next(&[TokenType::Break]) {
+            let keyword = self.previous().clone();
+            return self.break_statement(&keyword, imperia);
         }
         if self.check(TokenType::Raise) {
             return self.raise_statement(imperia);
@@ -135,7 +135,7 @@ impl Parser {
             return self.globals(imperia);
         }
         let expression = Rc::new(self.expression(imperia)?);
-        if self.check_many(vec![
+        if self.check_many(&[
             TokenType::Equal,
             TokenType::PlusEqual,
             TokenType::MinusEqual,
@@ -176,8 +176,8 @@ impl Parser {
     }
 
     fn globals(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let visibility_modifier = if self.match_next(vec![TokenType::Public, TokenType::Private]) {
-            Some(self.previous())
+        let visibility_modifier = if self.match_next(&[TokenType::Public, TokenType::Private]) {
+            Some(self.previous().clone())
         } else {
             None
         };
@@ -190,7 +190,7 @@ impl Parser {
                     "Expect Invoke keyword in Invokation statement.",
                 )?;
                 let path = self.path(imperia)?;
-                let alias = if self.match_next(vec![TokenType::As]) {
+                let alias = if self.match_next(&[TokenType::As]) {
                     Some(self.consume(
                         imperia,
                         TokenType::Identifier,
@@ -227,11 +227,11 @@ impl Parser {
                 } else {
                     vec![]
                 };
-                let inherits = if self.match_next(vec![TokenType::Colon]) {
+                let inherits = if self.match_next(&[TokenType::Colon]) {
                     let mut datatypes = vec![];
                     loop {
                         datatypes.push(self.datatype(imperia)?);
-                        if !self.match_next(vec![TokenType::Comma]) {
+                        if !self.match_next(&[TokenType::Comma]) {
                             break;
                         }
                     }
@@ -294,11 +294,11 @@ impl Parser {
                 } else {
                     vec![]
                 };
-                let inherits = if self.match_next(vec![TokenType::Colon]) {
+                let inherits = if self.match_next(&[TokenType::Colon]) {
                     let mut datatypes = vec![];
                     loop {
                         datatypes.push(self.datatype(imperia)?);
-                        if !self.match_next(vec![TokenType::Comma]) {
+                        if !self.match_next(&[TokenType::Comma]) {
                             break;
                         }
                     }
@@ -391,7 +391,7 @@ impl Parser {
                 let mut variants = vec![];
                 loop {
                     variants.push(self.enum_variant(imperia)?);
-                    if !self.match_next(vec![TokenType::Comma]) {
+                    if !self.match_next(&[TokenType::Comma]) {
                         break;
                     }
                 }
@@ -504,7 +504,7 @@ impl Parser {
                 let mut datatypes = vec![];
                 loop {
                     datatypes.push(self.datatype(imperia)?);
-                    if !self.match_next(vec![TokenType::Comma]) {
+                    if !self.match_next(&[TokenType::Comma]) {
                         break;
                     }
                 }
@@ -528,12 +528,11 @@ impl Parser {
     fn field_declaration(&mut self, imperia: &mut Imperia) -> Result<Vec<Field>, ParseError> {
         let mut fields = vec![];
         loop {
-            let visibility_modifier =
-                if self.match_next(vec![TokenType::Public, TokenType::Private]) {
-                    Some(self.previous())
-                } else {
-                    None
-                };
+            let visibility_modifier = if self.match_next(&[TokenType::Public, TokenType::Private]) {
+                Some(self.previous().clone())
+            } else {
+                None
+            };
             if !self.check(TokenType::Identifier) {
                 break;
             }
@@ -549,7 +548,7 @@ impl Parser {
                 name,
                 datatype,
             });
-            if !self.match_next(vec![TokenType::Comma]) {
+            if !self.match_next(&[TokenType::Comma]) {
                 break;
             }
         }
@@ -557,13 +556,13 @@ impl Parser {
     }
 
     fn method_declaration(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let visibility = if self.match_next(vec![TokenType::Public, TokenType::Private]) {
-            Some(self.previous())
+        let visibility = if self.match_next(&[TokenType::Public, TokenType::Private]) {
+            Some(self.previous().clone())
         } else {
             None
         };
-        let purity = if self.match_next(vec![TokenType::Pure, TokenType::Impure]) {
-            Some(self.previous())
+        let purity = if self.match_next(&[TokenType::Pure, TokenType::Impure]) {
+            Some(self.previous().clone())
         } else {
             None
         };
@@ -571,18 +570,18 @@ impl Parser {
     }
 
     fn trait_member(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
-        let visibility = if self.match_next(vec![TokenType::Public, TokenType::Private]) {
-            Some(self.previous())
+        let visibility = if self.match_next(&[TokenType::Public, TokenType::Private]) {
+            Some(self.previous().clone())
         } else {
             None
         };
-        let purity = if self.match_next(vec![TokenType::Pure, TokenType::Impure]) {
-            Some(self.previous())
+        let purity = if self.match_next(&[TokenType::Pure, TokenType::Impure]) {
+            Some(self.previous().clone())
         } else {
             None
         };
         let (name, generics, params, return_type) = self.parse_function_head(imperia)?;
-        if self.match_next(vec![TokenType::Semicolon]) {
+        if self.match_next(&[TokenType::Semicolon]) {
             Ok(Statement::FunctionSig(FunctionSig {
                 visibility,
                 purity,
@@ -646,12 +645,12 @@ impl Parser {
             "Expect '(' before parameters.",
         )?;
         let mut parameters = vec![];
-        while self.match_next(vec![TokenType::SelfTerm, TokenType::Identifier]) {
-            let param_name = self.previous();
+        while self.match_next(&[TokenType::SelfTerm, TokenType::Identifier]) {
+            let param_name = self.previous().clone();
             if param_name.token_type() == TokenType::SelfTerm {
                 parameters.push(Param {
                     name: param_name,
-                    datatype: DataType::SelfType(self.previous()),
+                    datatype: DataType::SelfType(self.previous().clone()),
                 });
                 if !self.check(TokenType::RightParen) {
                     self.consume(imperia, TokenType::Comma, "Expect ',' between parameters.")?;
@@ -677,7 +676,7 @@ impl Parser {
             TokenType::RightParen,
             "Expect ')' after parameters.",
         )?;
-        let return_datatype = if self.match_next(vec![TokenType::Colon]) {
+        let return_datatype = if self.match_next(&[TokenType::Colon]) {
             Some(self.datatype(imperia)?)
         } else {
             None
@@ -692,10 +691,10 @@ impl Parser {
             "Expect generic parameter identifier.",
         )?;
         let mut bounds = vec![];
-        if self.match_next(vec![TokenType::Colon]) {
+        if self.match_next(&[TokenType::Colon]) {
             loop {
                 bounds.push(self.path(imperia)?);
-                if !self.match_next(vec![TokenType::Plus]) {
+                if !self.match_next(&[TokenType::Plus]) {
                     break;
                 }
             }
@@ -712,7 +711,7 @@ impl Parser {
         let mut generics = vec![];
         loop {
             generics.push(self.generic_param(imperia)?);
-            if !self.match_next(vec![TokenType::Comma]) {
+            if !self.match_next(&[TokenType::Comma]) {
                 break;
             }
         }
@@ -730,8 +729,7 @@ impl Parser {
         message: &str,
     ) -> Result<Token, ParseError> {
         if self.check(TokenType::Greater) {
-            self.advance();
-            return Ok(self.previous());
+            return Ok(self.advance());
         }
         if self.check(TokenType::GreaterGreater) {
             let line = self.peek().line();
@@ -746,7 +744,7 @@ impl Parser {
         let mut path = Path {
             segments: vec![self.consume(imperia, TokenType::Identifier, "Expect identifier.")?],
         };
-        while self.match_next(vec![TokenType::Dot]) {
+        while self.match_next(&[TokenType::Dot]) {
             path.segments.push(self.consume(
                 imperia,
                 TokenType::Identifier,
@@ -774,7 +772,7 @@ impl Parser {
         expression: Rc<Expression>,
         imperia: &mut Imperia,
     ) -> Result<Statement, ParseError> {
-        let operator = if self.match_next(vec![
+        let operator = if self.match_next(&[
             TokenType::Equal,
             TokenType::PlusEqual,
             TokenType::MinusEqual,
@@ -788,7 +786,7 @@ impl Parser {
             TokenType::AmpersandEqual,
             TokenType::StarStarEqual,
         ]) {
-            self.previous()
+            self.previous().clone()
         } else {
             return Err(Self::error(
                 imperia,
@@ -873,7 +871,7 @@ impl Parser {
     }
 
     fn assignment(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        if self.match_next(vec![
+        if self.match_next(&[
             TokenType::Equal,
             TokenType::PlusEqual,
             TokenType::MinusEqual,
@@ -1033,7 +1031,7 @@ impl Parser {
                                     TokenType::Identifier,
                                     "Expect field name in struct pattern.",
                                 )?;
-                                let pattern = if self.match_next(vec![TokenType::Colon]) {
+                                let pattern = if self.match_next(&[TokenType::Colon]) {
                                     Some(self.pattern(imperia)?)
                                 } else {
                                     None
@@ -1042,7 +1040,7 @@ impl Parser {
                                     name: identifier,
                                     pattern,
                                 });
-                                if !self.match_next(vec![TokenType::Comma]) {
+                                if !self.match_next(&[TokenType::Comma]) {
                                     break;
                                 }
                                 if self.check(TokenType::RightBrace) {
@@ -1065,7 +1063,7 @@ impl Parser {
                         let mut patterns = vec![];
                         loop {
                             patterns.push(self.pattern(imperia)?);
-                            if self.match_next(vec![TokenType::RightParen]) {
+                            if self.match_next(&[TokenType::RightParen]) {
                                 break;
                             }
                             self.consume(
@@ -1091,9 +1089,9 @@ impl Parser {
                     TokenType::Comma,
                     "Expect at least one ',' after tuple pattern.",
                 )?;
-                if !self.match_next(vec![TokenType::RightParen]) {
+                if !self.match_next(&[TokenType::RightParen]) {
                     elements.push(self.pattern(imperia)?);
-                    while !self.match_next(vec![TokenType::RightParen]) {
+                    while !self.match_next(&[TokenType::RightParen]) {
                         self.consume(
                             imperia,
                             TokenType::Comma,
@@ -1128,12 +1126,11 @@ impl Parser {
         let previous_allow_struct = self.allow_struct;
         self.allow_struct = false;
         let iterable_result = self.expression(imperia);
-        let range_end_result =
-            if iterable_result.is_ok() && self.match_next(vec![TokenType::DotDot]) {
-                Some(self.expression(imperia))
-            } else {
-                None
-            };
+        let range_end_result = if iterable_result.is_ok() && self.match_next(&[TokenType::DotDot]) {
+            Some(self.expression(imperia))
+        } else {
+            None
+        };
         self.allow_struct = previous_allow_struct;
         let iterable = Rc::new(iterable_result?);
         let range_end = match range_end_result {
@@ -1245,20 +1242,20 @@ impl Parser {
 
     fn continue_statement(
         &mut self,
-        keyword: Token,
+        keyword: &Token,
         imperia: &mut Imperia,
     ) -> Result<Statement, ParseError> {
         self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
-        Ok(Statement::Continue(keyword))
+        Ok(Statement::Continue(keyword.clone()))
     }
 
     fn break_statement(
         &mut self,
-        keyword: Token,
+        keyword: &Token,
         imperia: &mut Imperia,
     ) -> Result<Statement, ParseError> {
         self.consume(imperia, TokenType::Semicolon, "Expect ';' after statement.")?;
-        Ok(Statement::Break(keyword))
+        Ok(Statement::Break(keyword.clone()))
     }
 
     fn raise_statement(&mut self, imperia: &mut Imperia) -> Result<Statement, ParseError> {
@@ -1273,7 +1270,7 @@ impl Parser {
 
     fn comma_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.cast_expression(imperia)?;
-        while self.match_next(vec![TokenType::Comma]) {
+        while self.match_next(&[TokenType::Comma]) {
             let right = Rc::new(self.cast_expression(imperia)?);
             expression = Expression::Comma(CommaExpr {
                 expressions: vec![Rc::new(expression), right],
@@ -1284,8 +1281,8 @@ impl Parser {
 
     fn cast_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.ternary_expression(imperia)?;
-        while self.match_next(vec![TokenType::As]) {
-            let as_operator = self.previous();
+        while self.match_next(&[TokenType::As]) {
+            let as_operator = self.previous().clone();
             let datatype = self.datatype(imperia)?;
             expression = Expression::Cast(CastExpr {
                 expression: Rc::new(expression),
@@ -1298,31 +1295,41 @@ impl Parser {
 
     fn datatype(&mut self, imperia: &mut Imperia) -> Result<DataType, ParseError> {
         Ok(match self.peek().token_type() {
-            _ if self.match_next(vec![TokenType::Str]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Str)
+            _ if self.match_next(&[TokenType::Str]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Str,
+            ),
+            _ if self.match_next(&[TokenType::CharTerm]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Char,
+            ),
+            _ if self.match_next(&[TokenType::Bool]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Bool,
+            ),
+            _ if self.match_next(&[TokenType::Int]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Int,
+            ),
+            _ if self.match_next(&[TokenType::Int64]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Int64,
+            ),
+            _ if self.match_next(&[TokenType::FloatTerm]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Float,
+            ),
+            _ if self.match_next(&[TokenType::Float64]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Float64,
+            ),
+            _ if self.match_next(&[TokenType::Void]) => DataType::Primitive(
+                self.previous().clone(),
+                crate::datatype::PrimitiveDataType::Void,
+            ),
+            _ if self.match_next(&[TokenType::SelfTerm]) => {
+                DataType::SelfType(self.previous().clone())
             }
-            _ if self.match_next(vec![TokenType::CharTerm]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Char)
-            }
-            _ if self.match_next(vec![TokenType::Bool]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Bool)
-            }
-            _ if self.match_next(vec![TokenType::Int]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Int)
-            }
-            _ if self.match_next(vec![TokenType::Int64]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Int64)
-            }
-            _ if self.match_next(vec![TokenType::FloatTerm]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Float)
-            }
-            _ if self.match_next(vec![TokenType::Float64]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Float64)
-            }
-            _ if self.match_next(vec![TokenType::Void]) => {
-                DataType::Primitive(self.previous(), crate::datatype::PrimitiveDataType::Void)
-            }
-            _ if self.match_next(vec![TokenType::SelfTerm]) => DataType::SelfType(self.previous()),
             TokenType::LeftBracket => {
                 let bracket = self.consume(
                     imperia,
@@ -1370,14 +1377,14 @@ impl Parser {
                     "Expect '(' for Function type.",
                 )?;
                 let mut datatypes = vec![];
-                while !self.match_next(vec![TokenType::RightParen]) {
+                while !self.match_next(&[TokenType::RightParen]) {
                     datatypes.push(self.datatype(imperia)?);
                     if !self.check(TokenType::RightParen) {
                         self.consume(imperia, TokenType::Comma, "Expect ',' between parameters.")?;
                     }
                 }
                 let mut return_type = None;
-                if self.match_next(vec![TokenType::Colon]) {
+                if self.match_next(&[TokenType::Colon]) {
                     return_type = Some(Box::new(self.datatype(imperia)?));
                 }
                 DataType::Function(func, datatypes, return_type)
@@ -1390,20 +1397,20 @@ impl Parser {
                     "Expect identifier for named type.",
                 )?;
                 let mut path: Path = Path {
-                    segments: vec![self.previous()],
+                    segments: vec![self.previous().clone()],
                 };
-                while self.match_next(vec![TokenType::Dot]) {
+                while self.match_next(&[TokenType::Dot]) {
                     self.consume(
                         imperia,
                         TokenType::Identifier,
                         "Expect identifier for path.",
                     )?;
-                    path.segments.push(self.previous());
+                    path.segments.push(self.previous().clone());
                 }
                 let mut generics = vec![];
-                if self.match_next(vec![TokenType::Lesser]) {
+                if self.match_next(&[TokenType::Lesser]) {
                     generics.push(self.datatype(imperia)?);
-                    while self.match_next(vec![TokenType::Comma]) {
+                    while self.match_next(&[TokenType::Comma]) {
                         generics.push(self.datatype(imperia)?);
                     }
                     self.consume_angle_close(imperia, "Expect '>' after generic parameters.")?;
@@ -1424,8 +1431,8 @@ impl Parser {
     fn ternary_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let expression = self.or_expression(imperia)?;
 
-        if self.match_next(vec![TokenType::Question]) {
-            let conditional_operator = self.previous();
+        if self.match_next(&[TokenType::Question]) {
+            let conditional_operator = self.previous().clone();
             let true_expr = self.or_expression(imperia)?;
             let else_operator = self.consume(
                 imperia,
@@ -1447,8 +1454,8 @@ impl Parser {
 
     fn or_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.and_expression(imperia)?;
-        while self.match_next(vec![TokenType::Or]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::Or]) {
+            let operator = self.previous().clone();
             let right = self.and_expression(imperia)?;
             expression = Expression::Logical(LogicalExpr {
                 left: Rc::new(expression),
@@ -1461,8 +1468,8 @@ impl Parser {
 
     fn and_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.bitor_expression(imperia)?;
-        while self.match_next(vec![TokenType::And]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::And]) {
+            let operator = self.previous().clone();
             let right = self.bitor_expression(imperia)?;
             expression = Expression::Logical(LogicalExpr {
                 left: Rc::new(expression),
@@ -1475,8 +1482,8 @@ impl Parser {
 
     fn bitor_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.bitxor_expression(imperia)?;
-        while self.match_next(vec![TokenType::Pipe]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::Pipe]) {
+            let operator = self.previous().clone();
             let right = self.bitxor_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1489,8 +1496,8 @@ impl Parser {
 
     fn bitxor_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.bitand_expression(imperia)?;
-        while self.match_next(vec![TokenType::Caret]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::Caret]) {
+            let operator = self.previous().clone();
             let right = self.bitand_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1503,8 +1510,8 @@ impl Parser {
 
     fn bitand_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.equality_expression(imperia)?;
-        while self.match_next(vec![TokenType::Ampersand]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::Ampersand]) {
+            let operator = self.previous().clone();
             let right = self.equality_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1518,8 +1525,8 @@ impl Parser {
     fn equality_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.comparison_expression(imperia)?;
 
-        while self.match_next(vec![TokenType::EqualEqual, TokenType::BangEqual]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::EqualEqual, TokenType::BangEqual]) {
+            let operator = self.previous().clone();
             let right = self.comparison_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
@@ -1535,13 +1542,13 @@ impl Parser {
     fn comparison_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.shift_expression(imperia)?;
 
-        while self.match_next(vec![
+        while self.match_next(&[
             TokenType::Lesser,
             TokenType::LesserEqual,
             TokenType::Greater,
             TokenType::GreaterEqual,
         ]) {
-            let operator = self.previous();
+            let operator = self.previous().clone();
             let right = self.shift_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
@@ -1557,8 +1564,8 @@ impl Parser {
     fn shift_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.additive_expression(imperia)?;
 
-        while self.match_next(vec![TokenType::LesserLesser, TokenType::GreaterGreater]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::LesserLesser, TokenType::GreaterGreater]) {
+            let operator = self.previous().clone();
             let right = self.additive_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
@@ -1574,8 +1581,8 @@ impl Parser {
     fn additive_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.multiplicative_expression(imperia)?;
 
-        while self.match_next(vec![TokenType::Plus, TokenType::Minus]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::Plus, TokenType::Minus]) {
+            let operator = self.previous().clone();
             let right = self.multiplicative_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
@@ -1594,8 +1601,8 @@ impl Parser {
     ) -> Result<Expression, ParseError> {
         let mut expression = self.exponent_expression(imperia)?;
 
-        while self.match_next(vec![TokenType::Star, TokenType::Slash, TokenType::Percent]) {
-            let operator = self.previous();
+        while self.match_next(&[TokenType::Star, TokenType::Slash, TokenType::Percent]) {
+            let operator = self.previous().clone();
             let right = self.exponent_expression(imperia)?;
 
             expression = Expression::Binary(BinaryExpr {
@@ -1610,8 +1617,8 @@ impl Parser {
 
     fn exponent_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
         let mut expression = self.unary_expression(imperia)?;
-        if self.match_next(vec![TokenType::StarStar]) {
-            let operator = self.previous();
+        if self.match_next(&[TokenType::StarStar]) {
+            let operator = self.previous().clone();
             let right = self.exponent_expression(imperia)?;
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1624,8 +1631,8 @@ impl Parser {
     }
 
     fn unary_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        if self.match_next(vec![TokenType::Bang, TokenType::Minus, TokenType::Not]) {
-            let operator = self.previous();
+        if self.match_next(&[TokenType::Bang, TokenType::Minus, TokenType::Not]) {
+            let operator = self.previous().clone();
             let right = self.unary_expression(imperia)?;
             return Ok(Expression::Unary(UnaryExpr {
                 operator,
@@ -1641,13 +1648,13 @@ impl Parser {
         loop {
             match self.peek().token_type() {
                 TokenType::Dot => {
-                    self.match_next(vec![TokenType::Dot]);
+                    self.match_next(&[TokenType::Dot]);
                     self.consume(
                         imperia,
                         TokenType::Identifier,
                         "Expect member identifier after '.' get operator.",
                     )?;
-                    let member = self.previous();
+                    let member = self.previous().clone();
                     expression = Expression::Get(GetExpr {
                         object: Rc::new(expression),
                         name: member,
@@ -1663,7 +1670,7 @@ impl Parser {
                     if !self.check(TokenType::RightParen) {
                         arguments.push(Rc::new(self.ternary_expression(imperia)?));
                     }
-                    while !self.match_next(vec![TokenType::RightParen]) {
+                    while !self.match_next(&[TokenType::RightParen]) {
                         self.consume(imperia, TokenType::Comma, "Expect ',' between arguments.")?;
                         arguments.push(Rc::new(self.ternary_expression(imperia)?));
                     }
@@ -1679,8 +1686,8 @@ impl Parser {
                         TokenType::LeftBracket,
                         "Expect '[' before indexing.",
                     )?;
-                    if self.match_next(vec![TokenType::DotDot]) {
-                        if self.match_next(vec![TokenType::RightBracket]) {
+                    if self.match_next(&[TokenType::DotDot]) {
+                        if self.match_next(&[TokenType::RightBracket]) {
                             expression = Expression::Slice(SliceExpr {
                                 object: Rc::new(expression),
                                 bracket,
@@ -1703,7 +1710,7 @@ impl Parser {
                         }
                     } else {
                         let start = self.expression(imperia)?;
-                        if self.match_next(vec![TokenType::RightBracket]) {
+                        if self.match_next(&[TokenType::RightBracket]) {
                             expression = Expression::Index(IndexExpr {
                                 object: Rc::new(expression),
                                 bracket,
@@ -1715,7 +1722,7 @@ impl Parser {
                                 TokenType::DotDot,
                                 "Expect '..' slice operator.",
                             )?;
-                            if self.match_next(vec![TokenType::RightBracket]) {
+                            if self.match_next(&[TokenType::RightBracket]) {
                                 expression = Expression::Slice(SliceExpr {
                                     object: Rc::new(expression),
                                     bracket,
@@ -1745,8 +1752,8 @@ impl Parser {
     }
 
     fn primary_expression(&mut self, imperia: &mut Imperia) -> Result<Expression, ParseError> {
-        if self.match_next(vec![TokenType::Identifier]) {
-            let first = self.previous();
+        if self.match_next(&[TokenType::Identifier]) {
+            let first = self.previous().clone();
             let mut segments = vec![first.clone()];
             let mut lookahead = self.current;
             while self
@@ -1778,7 +1785,7 @@ impl Parser {
                     loop {
                         let field_name =
                             self.consume(imperia, TokenType::Identifier, "Expect field name.")?;
-                        let value = if self.match_next(vec![TokenType::Colon]) {
+                        let value = if self.match_next(&[TokenType::Colon]) {
                             Some(Rc::new(self.ternary_expression(imperia)?))
                         } else {
                             None
@@ -1787,7 +1794,7 @@ impl Parser {
                             name: field_name,
                             value,
                         });
-                        if !self.match_next(vec![TokenType::Comma]) {
+                        if !self.match_next(&[TokenType::Comma]) {
                             break;
                         }
                         if self.check(TokenType::RightBrace) {
@@ -1808,7 +1815,7 @@ impl Parser {
             return Ok(Expression::Variable(VariableExpr { name: first }));
         }
 
-        if self.match_next(vec![TokenType::LeftParen]) {
+        if self.match_next(&[TokenType::LeftParen]) {
             let expression = Rc::new(self.ternary_expression(imperia)?);
             if self.check(TokenType::RightParen) {
                 self.consume(
@@ -1837,7 +1844,7 @@ impl Parser {
             }));
         }
 
-        if self.match_next(vec![TokenType::LeftBracket]) {
+        if self.match_next(&[TokenType::LeftBracket]) {
             let mut array_items = vec![];
             if !self.check(TokenType::RightBracket) {
                 array_items.push(Rc::new(self.ternary_expression(imperia)?));
@@ -1856,7 +1863,7 @@ impl Parser {
             }));
         }
 
-        if self.match_next(vec![
+        if self.match_next(&[
             TokenType::String,
             TokenType::Integer,
             TokenType::Float,
@@ -1867,40 +1874,40 @@ impl Parser {
             }));
         }
 
-        if self.match_next(vec![TokenType::SelfTerm]) {
+        if self.match_next(&[TokenType::SelfTerm]) {
             return Ok(Expression::Variable(VariableExpr {
-                name: self.previous(),
+                name: self.previous().clone(),
             }));
         }
 
-        if self.match_next(vec![TokenType::Null]) {
+        if self.match_next(&[TokenType::Null]) {
             return Ok(Expression::Literal(LiteralExpr {
                 value: Some(crate::token::Object::Void),
             }));
         }
 
-        if self.match_next(vec![TokenType::True]) {
+        if self.match_next(&[TokenType::True]) {
             return Ok(Expression::Literal(LiteralExpr {
                 value: Some(crate::token::Object::Boolean(true)),
             }));
         }
 
-        if self.match_next(vec![TokenType::False]) {
+        if self.match_next(&[TokenType::False]) {
             return Ok(Expression::Literal(LiteralExpr {
                 value: Some(crate::token::Object::Boolean(false)),
             }));
         }
 
-        if self.match_next(vec![TokenType::TemplateStart]) {
+        if self.match_next(&[TokenType::TemplateStart]) {
             let mut parts = vec![];
             loop {
-                if self.match_next(vec![TokenType::TemplateText]) {
+                if self.match_next(&[TokenType::TemplateText]) {
                     if let Some(crate::token::Object::String(text)) =
                         self.previous().literal().clone()
                     {
                         parts.push(InterpolationPart::Text(text));
                     }
-                } else if self.match_next(vec![TokenType::InterpolationStart]) {
+                } else if self.match_next(&[TokenType::InterpolationStart]) {
                     let expr = Rc::new(self.expression(imperia)?);
                     self.consume(
                         imperia,
@@ -1908,7 +1915,7 @@ impl Parser {
                         "Expect '}' after interpolated expression.",
                     )?;
                     parts.push(InterpolationPart::Expression(expr));
-                } else if self.match_next(vec![TokenType::TemplateEnd]) {
+                } else if self.match_next(&[TokenType::TemplateEnd]) {
                     break;
                 } else {
                     return Err(Self::error(
@@ -1921,7 +1928,7 @@ impl Parser {
             return Ok(Expression::Interpolated(InterpolatedExpr { parts }));
         }
 
-        if self.match_next(vec![TokenType::Func]) {
+        if self.match_next(&[TokenType::Func]) {
             self.consume(
                 imperia,
                 TokenType::Pipe,
@@ -1946,7 +1953,7 @@ impl Parser {
                     )?;
                     let datatype = self.datatype(imperia)?;
                     parameters.push(Param { name, datatype });
-                    if !self.match_next(vec![TokenType::Comma]) {
+                    if !self.match_next(&[TokenType::Comma]) {
                         break;
                     }
                 }
@@ -1956,7 +1963,7 @@ impl Parser {
                 TokenType::Pipe,
                 "Expect closed '|' after Lambda parameters.",
             )?;
-            let datatype: Option<DataType> = if self.match_next(vec![TokenType::Colon]) {
+            let datatype: Option<DataType> = if self.match_next(&[TokenType::Colon]) {
                 Some(self.datatype(imperia)?)
             } else {
                 None
@@ -2004,10 +2011,10 @@ impl Parser {
         }
     }
 
-    fn match_next(&mut self, token_types: Vec<TokenType>) -> bool {
+    fn match_next(&mut self, token_types: &[TokenType]) -> bool {
         for token_type in token_types {
-            if self.check(token_type) {
-                self.advance();
+            if self.check(*token_type) {
+                self.current += 1;
                 return true;
             }
         }
@@ -2022,7 +2029,7 @@ impl Parser {
         self.peek().token_type() == token_type
     }
 
-    fn check_many(&self, token_types: Vec<TokenType>) -> bool {
+    fn check_many(&self, token_types: &[TokenType]) -> bool {
         if self.is_at_end() {
             return false;
         }
@@ -2033,25 +2040,21 @@ impl Parser {
         if !self.is_at_end() {
             self.current += 1
         }
-        self.previous()
+        self.previous().clone()
     }
 
     fn is_at_end(&self) -> bool {
         self.peek().token_type() == TokenType::Eof
     }
 
-    fn peek(&self) -> Token {
-        self.tokens.get(self.current).unwrap().clone()
+    fn peek(&self) -> &Token {
+        self.tokens.get(self.current).unwrap()
     }
 
-    fn previous(&self) -> Token {
-        if self.current == 0 && self.tokens.is_empty() {
-            return Token::new(TokenType::Eof, "".to_string(), None, 1);
-        }
-        if self.current == 0 {
-            return self.tokens.first().unwrap().clone();
-        }
-        self.tokens.get(self.current - 1).unwrap().clone()
+    fn previous(&self) -> &Token {
+        self.tokens
+            .get(self.current.saturating_sub(1))
+            .expect("parser requires a token stream ending in EOF")
     }
 
     fn consume(

@@ -1,0 +1,22 @@
+Program functions;
+
+Func factorial(value: Int): Int {
+    If (value <= 1) {
+        Return 1;
+    }
+    Return value * factorial(value - 1);
+}
+
+Func return_through_try(): Int {
+    Try {
+        Return 11;
+    } Catch failure: RuntimeError {
+        Return 0;
+    }
+}
+
+Func main(): Int {
+    Let result: Int = factorial(5) + return_through_try();
+    Proclaim result;
+    Return result;
+}
