@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use crate::{datatype::Path, expression::Expression, token::Token};
 
@@ -20,6 +20,7 @@ pub struct LiteralPattern {
 #[derive(PartialEq, Clone, Debug)]
 pub struct CapturePattern {
     pub path: Path,
+    pub slot: Cell<Option<usize>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -43,4 +44,5 @@ pub struct TuplePattern {
 pub struct FieldPattern {
     pub name: Token,
     pub pattern: Option<Pattern>,
+    pub slot: Cell<Option<usize>>,
 }

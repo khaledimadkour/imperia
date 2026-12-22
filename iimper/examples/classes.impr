@@ -1,0 +1,14 @@
+Program classes;
+
+Class Counter(Public value: Int) {
+    Public Func increment(Self): Int {
+        Self.value += 1;
+        Return Self.value;
+    }
+}
+
+Func main(): Void {
+    Let counter = Counter { value: 10 };
+    Proclaim counter.increment();
+    Proclaim counter.increment();
+}

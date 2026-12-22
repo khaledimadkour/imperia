@@ -284,6 +284,7 @@ impl ModuleLoader {
                 .map(|(index, datatype)| statement::Param {
                     name: Token::new(TokenType::Identifier, format!("arg{}", index), None, 0),
                     datatype: datatype.clone(),
+                    slot: std::cell::Cell::new(None),
                 })
                 .collect();
             statements.push(Statement::FunctionSig(statement::FunctionSig {
@@ -318,6 +319,7 @@ impl ModuleLoader {
             ));
             statements.push(Statement::Invoke(statement::Invoke {
                 path: crate::datatype::Path { segments },
+                slot: std::cell::Cell::new(None),
                 alias: Some(Token::new(
                     TokenType::Identifier,
                     nested.name().to_string(),
@@ -333,17 +335,13 @@ impl ModuleLoader {
         let Some(module) = self.native_modules.get(name).cloned() else {
             return Ok(None);
         };
-        let fields = module
+        let fields: Vec<crate::Symbol> = module
             .functions()
             .iter()
-            .map(|function| function.name.clone())
-            .chain(module.consts().iter().map(|constant| constant.name.clone()))
-            .chain(
-                module
-                    .modules()
-                    .iter()
-                    .map(|nested| nested.name().to_string()),
-            )
+            .map(|function| function.name.as_str())
+            .chain(module.consts().iter().map(|constant| constant.name.as_str()))
+            .chain(module.modules().iter().map(|nested| nested.name()))
+            .map(|field| self.interner.borrow_mut().intern(field))
             .collect();
         let instance = NativeInstance::new(NativeClass::new(
             name.to_string(),
@@ -352,24 +350,24 @@ impl ModuleLoader {
             vec![],
         ));
         for function in module.functions() {
-            let token = Token::new(TokenType::Identifier, function.name.clone(), None, 0);
-            instance.set(
-                &token,
+            let symbol = self.interner.borrow_mut().intern(&function.name);
+            instance.set_symbol(
+                symbol,
                 Object::Callable(CallableObject {
                     func: Rc::new(function.clone()),
                 }),
-            )?;
+            );
         }
         for constant in module.consts() {
-            let token = Token::new(TokenType::Identifier, constant.name.clone(), None, 0);
-            instance.set(&token, constant.value.clone())?;
+            let symbol = self.interner.borrow_mut().intern(&constant.name);
+            instance.set_symbol(symbol, constant.value.clone());
         }
         for nested in module.modules() {
             let full = format!("{}.{}", name, nested.name());
             let nested_id = ModuleId::Native(full);
             if let Some(value) = self.native_value(&nested_id)? {
-                let token = Token::new(TokenType::Identifier, nested.name().to_string(), None, 0);
-                instance.set(&token, value)?;
+                let symbol = self.interner.borrow_mut().intern(nested.name());
+                instance.set_symbol(symbol, value);
             }
         }
         Ok(Some(Object::Instance(Box::new(instance))))

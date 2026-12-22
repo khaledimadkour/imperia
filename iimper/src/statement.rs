@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use std::rc::Rc;
@@ -117,6 +118,7 @@ pub struct Let {
     pub name: Token,
     pub datatype: Option<DataType>,
     pub initializer: Option<Rc<Expression>>,
+    pub slot: Cell<Option<usize>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -157,6 +159,7 @@ pub struct For {
     pub iterable: Rc<Expression>,
     pub range_end: Option<Rc<Expression>>,
     pub body: Box<Statement>,
+    pub slot: Cell<Option<usize>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -187,6 +190,7 @@ pub struct Return {
 pub struct Invoke {
     pub path: Path,
     pub alias: Option<Token>,
+    pub slot: Cell<Option<usize>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -265,6 +269,7 @@ pub struct Const {
 pub struct Param {
     pub name: Token,
     pub datatype: DataType,
+    pub slot: Cell<Option<usize>>,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -297,6 +302,7 @@ pub struct CatchClause {
     pub name: Token,
     pub datatype: DataType,
     pub body: Box<Statement>,
+    pub slot: Cell<Option<usize>>,
 }
 
 pub(crate) fn order_statements(statements: &[Statement]) -> Vec<Statement> {

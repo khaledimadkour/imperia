@@ -5,7 +5,7 @@ use crate::{
     statement::{Assign, Block, Let},
 };
 use ordered_float::OrderedFloat;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 fn token(token_type: TokenType, lexeme: &str) -> Token {
     Token::new(token_type, lexeme.to_string(), None, 1)
@@ -91,6 +91,7 @@ fn let_assignment_and_compound_assignment_update_globals() {
         name,
         datatype: None,
         initializer: Some(literal(Object::Integer(5))),
+        slot: Cell::new(None),
     });
 
     assert_eq!(interpreter.execute(&declaration).unwrap(), Object::Void);
@@ -118,6 +119,7 @@ fn block_scope_does_not_leak_locals() {
             name,
             datatype: None,
             initializer: Some(literal(Object::Integer(9))),
+            slot: Cell::new(Some(0)),
         })],
         trailing_expr: None,
     };

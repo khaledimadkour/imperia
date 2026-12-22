@@ -33,7 +33,9 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
             .datatype
             .as_ref()
             .map(|datatype| self.convert_current_dt(datatype));
-        self.declare_var(&statement.name, declared.clone().unwrap_or(Ty::Unknown));
+        statement
+            .slot
+            .set(self.declare_var(&statement.name, declared.clone().unwrap_or(Ty::Unknown)));
         let init_ty = statement.initializer.as_ref().map(|init| {
             let saved_hint = self.inference_hint.clone();
             if let Some(declared) = &declared {
@@ -272,7 +274,8 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
             }
         };
         self.begin_scope();
-        self.declare_var(&statement.name, element_ty);
+        let loop_slot = self.declare_var(&statement.name, element_ty);
+        statement.slot.set(loop_slot);
         self.define_var(&statement.name);
         self.loop_depth += 1;
         self.resolve_statement(&statement.body);
@@ -308,7 +311,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
         for clause in &statement.catches {
             let catch_ty = self.convert_current_dt(&clause.datatype);
             self.begin_scope();
-            self.declare_var(&clause.name, catch_ty);
+            clause.slot.set(self.declare_var(&clause.name, catch_ty));
             self.define_var(&clause.name);
             self.resolve_statement(&clause.body);
             self.end_scope();
@@ -419,7 +422,7 @@ impl<'a> statement::Visitor<Ty> for Resolver<'a> {
                     info.initialized = true;
                 }
             } else {
-                self.declare_var(&alias_token, module_ty);
+                statement.slot.set(self.declare_var(&alias_token, module_ty));
                 self.define_var(&alias_token);
             }
         }

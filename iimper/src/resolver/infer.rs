@@ -474,26 +474,23 @@ impl<'a> Resolver<'a> {
             inferred: vec![],
         });
         self.loop_depth = 0;
-        let mut self_scope = false;
+        self.begin_scope();
         if matches!(
             function_type,
             FunctionType::Method | FunctionType::Initializer
         ) && let Some(self_ty) = self.current_self_ty.clone()
         {
-            self.begin_scope();
             let self_token =
                 Token::new(TokenType::SelfTerm, "Self".to_string(), None, token.line());
             self.declare_var(&self_token, self_ty);
             self.define_var(&self_token);
-            self_scope = true;
         }
-        self.begin_scope();
         for param in params {
             if Self::is_self_param(param) {
                 continue;
             }
             let ty = self.convert_current_dt(&param.datatype);
-            self.declare_var(&param.name, ty.clone());
+            param.slot.set(self.declare_var(&param.name, ty.clone()));
             self.define_var(&param.name);
         }
         let (body_ty, body_produces_value) = match body {
@@ -569,9 +566,6 @@ impl<'a> Resolver<'a> {
             result_return = chosen.unwrap_or(Ty::Void);
         }
         self.end_scope();
-        if self_scope {
-            self.end_scope();
-        }
         self.loop_depth = saved_loop_depth;
         self.current_function = saved_function;
         self.current_pure = saved_purity;

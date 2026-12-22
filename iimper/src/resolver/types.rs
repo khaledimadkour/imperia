@@ -1250,7 +1250,7 @@ impl<'a> Resolver<'a> {
             Pattern::Capture(capture) => {
                 if capture.path.segments.len() == 1 {
                     let token = &capture.path.segments[0];
-                    self.declare_var(token, subject_ty.clone());
+                    capture.slot.set(self.declare_var(token, subject_ty.clone()));
                     self.define_var(token);
                 } else {
                     let value_ty = self.check_value_path(&capture.path);
@@ -1325,7 +1325,9 @@ impl<'a> Resolver<'a> {
                     if let Some(sub_pattern) = &field_pattern.pattern {
                         self.check_pattern(sub_pattern, &found.ty);
                     } else {
-                        self.declare_var(&field_pattern.name, found.ty);
+                        field_pattern
+                            .slot
+                            .set(self.declare_var(&field_pattern.name, found.ty));
                         self.define_var(&field_pattern.name);
                     }
                 }

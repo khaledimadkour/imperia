@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::{rc::Rc, vec};
 
 use crate::{
@@ -229,7 +230,7 @@ impl Parser {
                     TokenType::Semicolon,
                     "Expect ';' after Invokation.",
                 )?;
-                Ok(Statement::Invoke(Invoke { path, alias }))
+                Ok(Statement::Invoke(Invoke { path, alias, slot: Cell::new(None) }))
             }
             TokenType::Func => self.function_declaration(visibility_modifier, None, diagnostics),
             TokenType::Pure | TokenType::Impure => {
@@ -685,6 +686,7 @@ impl Parser {
                 parameters.push(Param {
                     name: param_name,
                     datatype: DataType::SelfType(self.previous().clone()),
+                    slot: Cell::new(None),
                 });
                 if !self.check(TokenType::RightParen) {
                     self.consume(
@@ -704,6 +706,7 @@ impl Parser {
             parameters.push(Param {
                 name: param_name,
                 datatype,
+                slot: Cell::new(None),
             });
             if !self.check(TokenType::RightParen) {
                 self.consume(
@@ -919,6 +922,7 @@ impl Parser {
                     name: identifier,
                     datatype,
                     initializer: None,
+                    slot: Cell::new(None),
                 }));
             }
         }
@@ -932,6 +936,7 @@ impl Parser {
             name: identifier,
             datatype,
             initializer: Some(initializer),
+            slot: Cell::new(None),
         }))
     }
 
@@ -1111,6 +1116,7 @@ impl Parser {
                                 field_patterns.push(FieldPattern {
                                     name: identifier,
                                     pattern,
+                                    slot: Cell::new(None),
                                 });
                                 if !self.match_next(&[TokenType::Comma]) {
                                     break;
@@ -1153,7 +1159,7 @@ impl Parser {
                             elements: patterns,
                         }))
                     }
-                    _ => Ok(Pattern::Capture(CapturePattern { path })),
+                    _ => Ok(Pattern::Capture(CapturePattern { path, slot: Cell::new(None) })),
                 }
             }
             TokenType::LeftParen => {
@@ -1223,6 +1229,7 @@ impl Parser {
             iterable,
             range_end,
             body: Box::new(body),
+            slot: Cell::new(None),
         }))
     }
 
@@ -1299,6 +1306,7 @@ impl Parser {
                 name: identifier,
                 datatype,
                 body: Box::new(body),
+                slot: Cell::new(None),
             });
 
             if !self.check(TokenType::Catch) {
@@ -1953,7 +1961,11 @@ impl Parser {
                         let value = if self.match_next(&[TokenType::Colon]) {
                             Some(Rc::new(self.ternary_expression(diagnostics)?))
                         } else {
-                            None
+                            // Shorthand `Point { x }` is a normal variable use, so
+                            // resolution assigns it a frame slot like any other.
+                            Some(Rc::new(Expression::Variable(
+                                VariableExpr::from_token(field_name.clone()),
+                            )))
                         };
                         fields.push(FieldInit {
                             name: field_name,
@@ -2129,7 +2141,7 @@ impl Parser {
                         "Expect ':' after parameter name.",
                     )?;
                     let datatype = self.datatype(diagnostics)?;
-                    parameters.push(Param { name, datatype });
+                    parameters.push(Param { name, datatype, slot: Cell::new(None) });
                     if !self.match_next(&[TokenType::Comma]) {
                         break;
                     }

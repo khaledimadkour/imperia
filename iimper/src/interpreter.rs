@@ -47,7 +47,7 @@ enum PendingConst {
 }
 
 enum Target {
-    Local(usize, crate::Symbol, Token),
+    Local(usize, usize, crate::Symbol, Token),
     Global(crate::Symbol, Token),
     Field(NativeInstance, Token),
     Index(Object, i64, Token),
@@ -236,16 +236,23 @@ impl Interpreter {
                 members.push((name.lexeme().to_string(), value));
             }
         }
-        Self::make_namespace(&id.display_name(), members)
+        Self::make_namespace(&self.interner, &id.display_name(), members)
     }
 
-    fn make_namespace(name: &str, members: Vec<(String, Object)>) -> Object {
-        let fields = members.iter().map(|(member, _)| member.clone()).collect();
+    fn make_namespace(
+        interner: &crate::interner::SharedInterner,
+        name: &str,
+        members: Vec<(String, Object)>,
+    ) -> Object {
+        let entries: Vec<(crate::Symbol, Object)> = members
+            .into_iter()
+            .map(|(member, value)| (interner.borrow_mut().intern(&member), value))
+            .collect();
+        let fields = entries.iter().map(|(symbol, _)| *symbol).collect();
         let class = NativeClass::new(name.to_string(), fields, HashMap::new(), vec![]);
         let instance = NativeInstance::new(class);
-        for (member, value) in members {
-            let token = Token::new(TokenType::Identifier, member, None, 0);
-            instance.set(&token, value).ok();
+        for (symbol, value) in entries {
+            instance.set_symbol(symbol, value);
         }
         Object::Instance(Box::new(instance))
     }
@@ -359,7 +366,7 @@ impl Interpreter {
             Some(PendingConst::Done) => {
                 self.pending_consts
                     .insert(name.lexeme().to_string(), PendingConst::Done);
-                Ok(target.get_token(name))
+                Ok(target.get_token(name).or_else(|| self.globals.get_token(name)))
             }
             Some(PendingConst::Evaluating) => {
                 self.pending_consts
@@ -385,7 +392,7 @@ impl Interpreter {
                         return Err(error);
                     }
                 };
-                target.define_const_token(name, value.clone());
+                self.globals.define_const_token(name, value.clone());
                 self.pending_consts
                     .insert(name.lexeme().to_string(), PendingConst::Done);
                 Ok(Some(value))
@@ -401,7 +408,11 @@ impl Interpreter {
         let name = &variable.name;
         let distance = variable.slot.get();
         if let Some(d) = distance {
-            if let Some(value) = self.environment.get_symbol_at(d, variable.symbol) {
+            let index = variable
+                .index
+                .get()
+                .expect("resolved variable must have a slot index");
+            if let Some(value) = self.environment.get_at(d, index, variable.symbol) {
                 return Ok(value);
             }
             if let Some(value) = self.resolve_pending_const(name, Some(d))? {
@@ -421,6 +432,17 @@ impl Interpreter {
             .ok_or_else(|| {
                 Self::runtime_error(name, format!("Undefined variable '{}'.", name.lexeme()))
             })
+    }
+
+    fn define_declared(&mut self, slot: Option<usize>, token: &Token, value: Object) {
+        match slot {
+            Some(index) => self.environment.define_at(
+                index,
+                token.symbol().expect("declaration token must be interned"),
+                value,
+            ),
+            None => self.environment.define_token(token, value),
+        }
     }
 
     fn print(&mut self, value: Object) {
@@ -460,7 +482,11 @@ impl Interpreter {
         match target.as_ref() {
             Expression::Variable(var) => {
                 if let Some(depth) = var.slot.get() {
-                    Ok(Target::Local(depth, var.symbol, var.name.clone()))
+                    let index = var
+                        .index
+                        .get()
+                        .expect("resolved variable must have a slot index");
+                    Ok(Target::Local(depth, index, var.symbol, var.name.clone()))
                 } else {
                     Ok(Target::Global(var.symbol, var.name.clone()))
                 }
@@ -504,9 +530,9 @@ impl Interpreter {
 
     fn read_target(&self, target: &Target) -> Result<Object, ExecOutcome> {
         match target {
-            Target::Local(depth, symbol, token) => self
+            Target::Local(depth, index, symbol, token) => self
                 .environment
-                .get_symbol_at(*depth, *symbol)
+                .get_at(*depth, *index, *symbol)
                 .ok_or_else(|| {
                     Self::runtime_error(token, format!("Undefined variable '{}'.", token.lexeme()))
                 }),
@@ -520,8 +546,11 @@ impl Interpreter {
 
     fn write_target(&mut self, target: Target, value: Object) -> Result<(), ExecOutcome> {
         match target {
-            Target::Local(depth, symbol, token) => {
-                match self.environment.assign_symbol_at(depth, symbol, value) {
+            Target::Local(depth, index, symbol, token) => {
+                match self
+                    .environment
+                    .assign_at(depth, index, symbol, value)
+                {
                     Ok(()) => Ok(()),
                     Err(AssignError::Constant) => {
                         Err(Self::runtime_error(&token, "Cannot assign to constant."))
@@ -663,7 +692,7 @@ impl Interpreter {
         &mut self,
         pattern: &Pattern,
         subject: &Object,
-        bindings: &mut Vec<(crate::Symbol, Object)>,
+        bindings: &mut Vec<(Option<usize>, crate::Symbol, Object)>,
     ) -> Result<bool, ExecOutcome> {
         match pattern {
             Pattern::Wildcard => Ok(true),
@@ -675,7 +704,7 @@ impl Interpreter {
                 if capture.path.segments.len() == 1 {
                     let name = &capture.path.segments[0];
                     let symbol = name.symbol().expect("pattern token must have a symbol");
-                    bindings.push((symbol, subject.clone()));
+                    bindings.push((capture.slot.get(), symbol, subject.clone()));
                     Ok(true)
                 } else {
                     let value = self.lookup_path(&capture.path)?;
@@ -707,7 +736,7 @@ impl Interpreter {
                     return Ok(false);
                 }
                 for field in &struct_pattern.fields {
-                    let Some(value) = instance.get_field(field.name.lexeme()) else {
+                    let Some(value) = instance.get_field(field.name.symbol().expect("pattern field token must be interned")) else {
                         return Ok(false);
                     };
                     if let Some(sub_pattern) = &field.pattern {
@@ -719,7 +748,7 @@ impl Interpreter {
                             .name
                             .symbol()
                             .expect("pattern field token must have a symbol");
-                        bindings.push((symbol, value));
+                        bindings.push((field.slot.get(), symbol, value));
                     }
                 }
                 Ok(true)
@@ -831,7 +860,14 @@ impl Interpreter {
     ) -> Result<Object, ExecOutcome> {
         let loop_env = Env::new(self.environment.clone());
         for item in items {
-            loop_env.define_token(&statement.name, item);
+            match statement.slot.get() {
+                Some(index) => loop_env.define_at(
+                    index,
+                    statement.name.symbol().expect("loop token must be interned"),
+                    item,
+                ),
+                None => loop_env.define_token(&statement.name, item),
+            }
             match self.execute_in_env(&statement.body, loop_env.clone()) {
                 Ok(_) => (),
                 Err(ExecOutcome::ControlFlow(ControlFlowSignal::Break)) => break,
@@ -1241,7 +1277,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
         } else {
             Object::Void
         };
-        self.environment.define_token(&statement.name, value);
+        self.define_declared(statement.slot.get(), &statement.name, value);
         Ok(Object::Void)
     }
 
@@ -1310,8 +1346,11 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             let mut bindings = vec![];
             if self.match_pattern(&arm.pattern, &subject, &mut bindings)? {
                 let arm_env = Env::new(self.environment.clone());
-                for (name, value) in bindings {
-                    arm_env.define_symbol(name, value);
+                for (slot, symbol, value) in bindings {
+                    match slot {
+                        Some(index) => arm_env.define_at(index, symbol, value),
+                        None => arm_env.define_symbol(symbol, value),
+                    }
                 }
                 return self.execute_in_env(&arm.body, arm_env);
             }
@@ -1421,7 +1460,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             ));
         };
         let value = self.load_module_value(&path)?;
-        self.environment.define_token(&alias, value);
+        self.define_declared(statement.slot.get(), &alias, value);
         Ok(Object::Void)
     }
 
@@ -1452,7 +1491,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
                 false,
             )),
         });
-        self.environment.define_token(&statement.name, function);
+        self.globals.define_token(&statement.name, function);
         Ok(Object::Void)
     }
 
@@ -1472,16 +1511,13 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
                 trailing_expr: None,
             })),
         };
-        self.environment.define_token(
-            &statement.name,
-            Object::Callable(CallableObject {
+        self.globals.define_token(&statement.name, Object::Callable(CallableObject {
                 func: Rc::new(Function::new(
                     Rc::new(func),
                     self.environment.clone(),
                     false,
                 )),
-            }),
-        );
+            }));
         Ok(Object::Void)
     }
 
@@ -1507,7 +1543,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             supertypes.push(class.clone());
         }
 
-        let mut methods: HashMap<String, Function> = HashMap::new();
+        let mut methods: HashMap<crate::Symbol, Function> = HashMap::new();
         for method in &statement.methods {
             if let statement::Statement::Function(func) = method {
                 let function = Function::new(
@@ -1515,14 +1551,14 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
                     self.environment.clone(),
                     func.name.lexeme() == "init",
                 );
-                methods.insert(func.name.lexeme().to_owned(), function);
+                methods.insert(func.name.symbol().expect("method token must be interned"), function);
             }
         }
 
         let fields = statement
             .fields
             .iter()
-            .map(|field| field.name.lexeme().to_owned())
+            .map(|field| field.name.symbol().expect("field token must be interned"))
             .collect();
         let class = NativeClass::new(
             statement.name.lexeme().to_owned(),
@@ -1530,12 +1566,9 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             methods,
             supertypes,
         );
-        self.environment.define_token(
-            &statement.name,
-            Object::Callable(CallableObject {
+        self.globals.define_token(&statement.name, Object::Callable(CallableObject {
                 func: Rc::new(class),
-            }),
-        );
+            }));
         Ok(Object::Void)
     }
 
@@ -1561,12 +1594,12 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             supertypes.push(class.clone());
         }
 
-        let mut methods: HashMap<String, Function> = HashMap::new();
+        let mut methods: HashMap<crate::Symbol, Function> = HashMap::new();
         for method in &statement.methods {
             if let statement::Statement::Function(func) = method {
                 let function =
                     Function::new(Rc::new(func.clone()), self.environment.clone(), false);
-                methods.insert(func.name.lexeme().to_owned(), function);
+                methods.insert(func.name.symbol().expect("method token must be interned"), function);
             }
         }
 
@@ -1576,12 +1609,9 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             methods,
             supertypes,
         );
-        self.environment.define_token(
-            &statement.name,
-            Object::Callable(CallableObject {
+        self.globals.define_token(&statement.name, Object::Callable(CallableObject {
                 func: Rc::new(trait_class),
-            }),
-        );
+            }));
         Ok(Object::Void)
     }
 
@@ -1592,7 +1622,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
         let fields = statement
             .fields
             .iter()
-            .map(|field| field.name.lexeme().to_owned())
+            .map(|field| field.name.symbol().expect("field token must be interned"))
             .collect();
         let structure = NativeClass::new(
             statement.name.lexeme().to_owned(),
@@ -1600,12 +1630,9 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             HashMap::new(),
             vec![],
         );
-        self.environment.define_token(
-            &statement.name,
-            Object::Callable(CallableObject {
+        self.globals.define_token(&statement.name, Object::Callable(CallableObject {
                 func: Rc::new(structure),
-            }),
-        );
+            }));
         Ok(Object::Void)
     }
 
@@ -1618,7 +1645,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             name: statement.name.lexeme().to_owned(),
             variants,
         };
-        self.environment
+        self.globals
             .define_token(&statement.name, Object::EnumType(Rc::new(definition)));
         Ok(Object::Void)
     }
@@ -1632,7 +1659,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             return Ok(Object::Void);
         }
         let value = self.evaluate(&statement.value)?;
-        self.environment.define_const_token(&statement.name, value);
+        self.globals.define_const_token(&statement.name, value);
         Ok(Object::Void)
     }
 }
@@ -1709,7 +1736,14 @@ impl Interpreter {
             Some(other) => other,
         };
         let environment = Env::new(self.environment.clone());
-        environment.define_token(&catch.name, bound);
+        match catch.slot.get() {
+            Some(index) => environment.define_at(
+                index,
+                catch.name.symbol().expect("catch token must be interned"),
+                bound,
+            ),
+            None => environment.define_token(&catch.name, bound),
+        }
         self.execute_in_env(&catch.body, environment)
     }
 }
@@ -1735,7 +1769,7 @@ impl CastContext for Interpreter {
 
     fn current_self(&self) -> Option<Object> {
         self.environment
-            .get_symbol(self.self_symbol)
+            .get_self()
             .or_else(|| self.globals.get_symbol(self.self_symbol))
     }
 }

@@ -33,6 +33,10 @@ impl Function {
         }
     }
 
+    pub fn is_initializer(&self) -> bool {
+        self.is_initializer
+    }
+
     fn is_self_param(param: &Param) -> bool {
         matches!(param.datatype, DataType::SelfType(_)) || param.name.lexeme() == "Self"
     }
@@ -50,9 +54,13 @@ impl Function {
         arguments: Vec<Object>,
         receiver: Option<&NativeInstance>,
     ) -> Result<Object, ExecOutcome> {
-        let environment: Env = Env::new(self.closure.clone());
+        let environment: Env = match receiver {
+            Some(_) => Env::new_method(self.closure.clone()),
+            None => Env::new(self.closure.clone()),
+        };
         if let Some(receiver) = receiver {
-            environment.define_symbol(
+            environment.define_at(
+                0,
                 interpreter.self_symbol(),
                 Object::Instance(Box::new(receiver.clone())),
             );
@@ -73,7 +81,14 @@ impl Function {
                 .name
                 .symbol()
                 .expect("parameter token must have an interned symbol");
-            environment.define_symbol(symbol, argument.clone());
+            environment.define_at(
+                param
+                    .slot
+                    .get()
+                    .expect("parameter must have a resolved slot"),
+                symbol,
+                argument.clone(),
+            );
             argument_index += 1;
         }
         if argument_index != arguments.len() {

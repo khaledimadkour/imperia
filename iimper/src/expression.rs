@@ -219,7 +219,10 @@ pub struct LambdaExpr {
 pub struct VariableExpr {
     pub name: Token,
     pub symbol: Symbol,
+    /// Lexical depth of the frame that owns this variable.
     pub slot: Cell<Option<usize>>,
+    /// Index of the variable inside that frame.
+    pub index: Cell<Option<usize>>,
 }
 
 impl VariableExpr {
@@ -231,6 +234,7 @@ impl VariableExpr {
             name,
             symbol,
             slot: Cell::new(None),
+            index: Cell::new(None),
         }
     }
 }

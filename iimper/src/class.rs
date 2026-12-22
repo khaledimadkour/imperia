@@ -11,6 +11,7 @@ use crate::{
     callable::Callable,
     error::{Diagnostic, ExecOutcome, RuntimeError},
     function::Function,
+    interner::Symbol,
     token::{Object, Token},
 };
 
@@ -21,27 +22,32 @@ pub struct NativeClass {
 
 pub struct ClassData {
     pub name: String,
-    pub fields: Vec<String>,
-    pub methods: HashMap<String, Function>,
+    pub fields: Vec<Symbol>,
+    pub methods: HashMap<Symbol, Function>,
     pub supertypes: Vec<NativeClass>,
-    all_fields: Vec<String>,
+    all_fields: Vec<Symbol>,
+    initializer: Option<Function>,
 }
 
 impl NativeClass {
     pub fn new(
         name: String,
-        fields: Vec<String>,
-        methods: HashMap<String, Function>,
+        fields: Vec<Symbol>,
+        methods: HashMap<Symbol, Function>,
         supertypes: Vec<NativeClass>,
     ) -> Self {
         let mut all_fields = fields.clone();
         for supertype in &supertypes {
             for field in supertype.all_fields_ref() {
                 if !all_fields.contains(field) {
-                    all_fields.push(field.clone());
+                    all_fields.push(*field);
                 }
             }
         }
+        let initializer = methods
+            .values()
+            .find(|method| method.is_initializer())
+            .cloned();
 
         Self {
             data: Rc::new(ClassData {
@@ -50,14 +56,15 @@ impl NativeClass {
                 methods,
                 supertypes,
                 all_fields,
+                initializer,
             }),
         }
     }
 }
 
 impl NativeClass {
-    pub fn find_method(&self, name: &str) -> Option<&Function> {
-        if let Some(method) = self.methods.get(name) {
+    pub fn find_method(&self, name: Symbol) -> Option<&Function> {
+        if let Some(method) = self.methods.get(&name) {
             return Some(method);
         }
         for supertype in &self.supertypes {
@@ -76,15 +83,19 @@ impl NativeClass {
                 .any(|supertype| supertype.matches_name(name))
     }
 
-    pub fn has_field(&self, name: &str) -> bool {
-        self.fields.iter().any(|f| f == name) || self.supertypes.iter().any(|s| s.has_field(name))
+    pub fn has_field(&self, name: Symbol) -> bool {
+        self.fields.contains(&name)
+            || self
+                .supertypes
+                .iter()
+                .any(|supertype| supertype.has_field(name))
     }
 
-    pub fn all_fields(&self) -> Vec<String> {
+    pub fn all_fields(&self) -> Vec<Symbol> {
         self.all_fields.clone()
     }
 
-    fn all_fields_ref(&self) -> &[String] {
+    fn all_fields_ref(&self) -> &[Symbol] {
         &self.all_fields
     }
 }
@@ -92,23 +103,29 @@ impl NativeClass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interner::Interner;
 
     #[test]
     fn inherited_fields_are_cached_in_declaration_order() {
-        let base = NativeClass::new(
+        let mut interner = Interner::default();
+        let base = interner.intern("base");
+        let shared = interner.intern("shared");
+        let child = interner.intern("child");
+
+        let base_class = NativeClass::new(
             "Base".to_string(),
-            vec!["base".to_string(), "shared".to_string()],
+            vec![base, shared],
             HashMap::new(),
             vec![],
         );
-        let child = NativeClass::new(
+        let child_class = NativeClass::new(
             "Child".to_string(),
-            vec!["child".to_string(), "shared".to_string()],
+            vec![child, shared],
             HashMap::new(),
-            vec![base],
+            vec![base_class],
         );
 
-        assert_eq!(child.all_fields(), ["child", "shared", "base"]);
+        assert_eq!(child_class.all_fields(), [child, shared, base]);
     }
 }
 
@@ -122,10 +139,9 @@ impl Deref for NativeClass {
 
 impl Callable for NativeClass {
     fn arity(&self) -> usize {
-        if let Some(initializer) = self.find_method("init") {
-            return initializer.arity();
-        }
-        0
+        self.initializer
+            .as_ref()
+            .map_or(0, |initializer| initializer.arity())
     }
 
     fn call(
@@ -134,7 +150,7 @@ impl Callable for NativeClass {
         arguments: Vec<crate::token::Object>,
     ) -> Result<crate::token::Object, crate::error::ExecOutcome> {
         let instance = NativeInstance::new(self.clone());
-        if let Some(initializer) = self.find_method("init") {
+        if let Some(initializer) = &self.initializer {
             initializer
                 .bind(instance.clone())
                 .call(interpreter, arguments)?;
@@ -168,14 +184,14 @@ impl PartialEq for NativeClass {
 #[derive(Clone)]
 pub struct NativeInstance {
     pub class: NativeClass,
-    pub fields: Rc<RefCell<HashMap<String, Object>>>,
+    pub fields: Rc<RefCell<HashMap<Symbol, Object>>>,
 }
 
 impl NativeInstance {
     pub fn new(class: NativeClass) -> Self {
         let mut fields = HashMap::new();
         for field in class.all_fields_ref() {
-            fields.insert(field.clone(), Object::Void);
+            fields.insert(*field, Object::Void);
         }
         Self {
             class,
@@ -184,10 +200,13 @@ impl NativeInstance {
     }
 
     pub fn get(&self, name: &Token) -> Result<Object, ExecOutcome> {
-        if let Some(value) = self.fields.borrow().get(name.lexeme()) {
-            return Ok(value.clone());
+        let symbol = name
+            .symbol()
+            .expect("property token must have an interned symbol");
+        if let Some(value) = self.get_symbol(symbol) {
+            return Ok(value);
         }
-        if let Some(method) = self.class.find_method(name.lexeme()) {
+        if let Some(method) = self.class.find_method(symbol) {
             let bound = method.bind(self.clone());
             return Ok(Object::Callable(crate::callable::CallableObject {
                 func: Rc::new(bound),
@@ -200,21 +219,31 @@ impl NativeInstance {
         .into())
     }
 
+    pub fn get_symbol(&self, symbol: Symbol) -> Option<Object> {
+        self.fields.borrow().get(&symbol).cloned()
+    }
+
     pub fn set(&self, name: &Token, value: Object) -> Result<(), ExecOutcome> {
-        let mut fields = self.fields.borrow_mut();
-        if !fields.contains_key(name.lexeme()) && !self.class.has_field(name.lexeme()) {
+        let symbol = name
+            .symbol()
+            .expect("property token must have an interned symbol");
+        if !self.fields.borrow().contains_key(&symbol) && !self.class.has_field(symbol) {
             return Err(Diagnostic::Runtime(RuntimeError::new(
                 name.clone(),
                 &format!("Undefined property '{}'.", name.lexeme()),
             ))
             .into());
         }
-        fields.insert(name.lexeme().to_string(), value);
+        self.set_symbol(symbol, value);
         Ok(())
     }
 
-    pub fn get_field(&self, name: &str) -> Option<Object> {
-        self.fields.borrow().get(name).cloned()
+    pub fn set_symbol(&self, symbol: Symbol, value: Object) {
+        self.fields.borrow_mut().insert(symbol, value);
+    }
+
+    pub fn get_field(&self, symbol: Symbol) -> Option<Object> {
+        self.fields.borrow().get(&symbol).cloned()
     }
 }
 

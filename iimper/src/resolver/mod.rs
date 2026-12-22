@@ -64,6 +64,7 @@ enum Purity {
 struct VarInfo {
     ty: Ty,
     initialized: bool,
+    slot: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -296,38 +297,44 @@ impl<'a> Resolver<'a> {
         let _ = self.scopes.pop();
     }
 
-    fn declare_var(&mut self, name: &Token, ty: Ty) {
-        if let Some(scope) = self.scopes.last_mut() {
-            if scope.contains_key(name.lexeme()) {
-                self.diagnostics.token_error(
-                    name,
-                    "Already a variable defined with this name in this scope.",
-                );
-            }
-            scope.insert(
-                name.lexeme().to_owned(),
-                VarInfo {
-                    ty,
-                    initialized: false,
-                },
+    fn declare_var(&mut self, name: &Token, ty: Ty) -> Option<usize> {
+        let scope = self.scopes.last_mut()?;
+        if let Some(info) = scope.get_mut(name.lexeme()) {
+            self.diagnostics.token_error(
+                name,
+                "Already a variable defined with this name in this scope.",
             );
+            info.ty = ty;
+            return Some(info.slot);
         }
+        let slot = scope.len();
+        scope.insert(
+            name.lexeme().to_owned(),
+            VarInfo {
+                ty,
+                initialized: false,
+                slot,
+            },
+        );
+        Some(slot)
     }
 
-    fn define_var(&mut self, name: &Token) {
-        if let Some(scope) = self.scopes.last_mut() {
-            if let Some(info) = scope.get_mut(name.lexeme()) {
-                info.initialized = true;
-            } else {
-                scope.insert(
-                    name.lexeme().to_owned(),
-                    VarInfo {
-                        ty: Ty::Unknown,
-                        initialized: true,
-                    },
-                );
-            }
+    fn define_var(&mut self, name: &Token) -> Option<usize> {
+        let scope = self.scopes.last_mut()?;
+        if let Some(info) = scope.get_mut(name.lexeme()) {
+            info.initialized = true;
+            return Some(info.slot);
         }
+        let slot = scope.len();
+        scope.insert(
+            name.lexeme().to_owned(),
+            VarInfo {
+                ty: Ty::Unknown,
+                initialized: true,
+                slot,
+            },
+        );
+        Some(slot)
     }
 
     fn is_self_param(param: &Param) -> bool {
@@ -832,6 +839,7 @@ impl<'a> Resolver<'a> {
                     });
                 if let Some((distance, info)) = found {
                     var.slot.set(Some(distance));
+                    var.index.set(Some(info.slot));
                     return info.ty;
                 }
                 if let Some(symbol) = self.globals.get(var.name.lexeme()).cloned() {

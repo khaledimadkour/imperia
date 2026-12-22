@@ -619,6 +619,7 @@ impl<'a> expression::Visitor<Ty> for Resolver<'a> {
             });
         if let Some((distance, info)) = found {
             expression.slot.set(Some(distance));
+            expression.index.set(Some(info.slot));
             if !info.initialized {
                 self.error(
                     &expression.name,
