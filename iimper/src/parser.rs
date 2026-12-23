@@ -117,36 +117,21 @@ impl Parser {
     }
 
     fn statement(&mut self, diagnostics: &mut Diagnostics) -> Result<Statement, ParseError> {
-        if self.check(TokenType::LeftBrace) {
-            return self.block_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::Let]) {
-            return self.let_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::Proclaim]) {
-            return self.proclaim_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::If]) {
-            return self.if_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::Case]) {
-            return self.case_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::For]) {
-            return self.for_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::While]) {
-            return self.while_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::Do]) {
-            return self.do_statement(diagnostics);
-        }
-        if self.match_next(&[TokenType::Try]) {
-            return self.try_statement(diagnostics);
-        }
-        if self.check(TokenType::Return) {
-            return self.return_statement(diagnostics);
-        }
+        
+        if self.check(TokenType::LeftBrace) { return self.block_statement(diagnostics); }
+        
+        // Check for statement keywords and delegate to the corresponding parsing functions
+        if self.match_next(&[TokenType::Let])      { return self.let_statement(diagnostics);      }
+        if self.match_next(&[TokenType::Proclaim]) { return self.proclaim_statement(diagnostics); }
+        if self.match_next(&[TokenType::If])       { return self.if_statement(diagnostics);       }
+        if self.match_next(&[TokenType::Case])     { return self.case_statement(diagnostics);     }
+        if self.match_next(&[TokenType::For])      { return self.for_statement(diagnostics);      }
+        if self.match_next(&[TokenType::While])    { return self.while_statement(diagnostics);    }
+        if self.match_next(&[TokenType::Do])       { return self.do_statement(diagnostics);       }
+        if self.match_next(&[TokenType::Try])      { return self.try_statement(diagnostics);      }
+
+        if self.check(TokenType::Return) { return self.return_statement(diagnostics); }
+
         if self.match_next(&[TokenType::Continue]) {
             let keyword = self.previous().clone();
             return self.continue_statement(&keyword, diagnostics);
@@ -155,12 +140,10 @@ impl Parser {
             let keyword = self.previous().clone();
             return self.break_statement(&keyword, diagnostics);
         }
-        if self.check(TokenType::Raise) {
-            return self.raise_statement(diagnostics);
-        }
-        if self.starts_global() {
-            return self.globals(diagnostics);
-        }
+        
+        if self.check(TokenType::Raise) { return self.raise_statement(diagnostics); }
+        if self.starts_global() { return self.globals(diagnostics); }
+        
         let expression = Rc::new(self.expression(diagnostics)?);
         if self.check_many(&[
             TokenType::Equal,
@@ -174,7 +157,7 @@ impl Parser {
             TokenType::PipeEqual,
             TokenType::CaretEqual,
             TokenType::AmpersandEqual,
-            TokenType::StarStarEqual,
+            TokenType::StarStarEqual
         ]) {
             return self.assignment_statement(expression, diagnostics);
         }
@@ -1930,24 +1913,14 @@ impl Parser {
             let first = self.previous().clone();
             let mut segments = vec![first.clone()];
             let mut lookahead = self.current;
-            while self
-                .tokens
-                .get(lookahead)
-                .is_some_and(|t| t.token_type() == TokenType::Dot)
-                && self
-                    .tokens
-                    .get(lookahead + 1)
-                    .is_some_and(|t| t.token_type() == TokenType::Identifier)
+            while self.tokens.get(lookahead).is_some_and(|t| t.token_type() == TokenType::Dot)
+                && self.tokens.get(lookahead + 1).is_some_and(|t| t.token_type() == TokenType::Identifier)
             {
                 segments.push(self.tokens[lookahead + 1].clone());
                 lookahead += 2;
             }
-            if self.allow_struct
-                && self
-                    .tokens
-                    .get(lookahead)
-                    .is_some_and(|t| t.token_type() == TokenType::LeftBrace)
-            {
+            
+            if self.allow_struct && self.tokens.get(lookahead).is_some_and(|t| t.token_type() == TokenType::LeftBrace) {
                 self.current = lookahead;
                 self.consume(
                     diagnostics,
