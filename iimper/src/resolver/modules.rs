@@ -35,13 +35,7 @@ impl<'a> Resolver<'a> {
     }
 
     pub(super) fn module_exports_for(&mut self, statement: &statement::Invoke) -> Option<ModuleExports> {
-        let display = statement
-            .path
-            .segments
-            .iter()
-            .map(|token| token.lexeme().to_owned())
-            .collect::<Vec<_>>()
-            .join(".");
+        let display = statement.path.dotted();
         let path_token = statement
             .path
             .segments
@@ -129,7 +123,7 @@ impl<'a> Resolver<'a> {
                     } else {
                         Ty::Unknown
                     };
-                    let token = Token::new(TokenType::Identifier, name, None, 0);
+                    let token = Token::identifier(name);
                     self.declare_var(&token, ty);
                     self.define_var(&token);
                 }
@@ -209,11 +203,7 @@ impl<'a> Resolver<'a> {
 
     pub(super) fn rewrite_path(path: &Path, rewrite: &HashMap<String, Vec<Token>>) -> Path {
         for length in (1..=path.segments.len()).rev() {
-            let key = path.segments[..length]
-                .iter()
-                .map(|token| token.lexeme().to_owned())
-                .collect::<Vec<_>>()
-                .join(".");
+            let key = crate::datatype::dotted(&path.segments[..length]);
             if let Some(prefix) = rewrite.get(&key) {
                 let mut segments = prefix.clone();
                 segments.extend(path.segments[length..].iter().cloned());
@@ -300,21 +290,17 @@ impl<'a> Resolver<'a> {
     }
 
     pub(super) fn install_module(&mut self, exports: &ModuleExports, prefix: &[Token]) {
-        let module_key = prefix
-            .iter()
-            .map(|token| token.lexeme().to_owned())
-            .collect::<Vec<_>>()
-            .join(".");
+        let module_key = crate::datatype::dotted(prefix);
         let mut rewrite: HashMap<String, Vec<Token>> = HashMap::new();
         let prefix_tokens: Vec<Token> = prefix.to_vec();
         for name in exports.types.keys() {
             let mut target = prefix_tokens.clone();
-            target.push(Token::new(TokenType::Identifier, name.clone(), None, 0));
+            target.push(Token::identifier(name.clone()));
             rewrite.insert(name.clone(), target);
         }
         for name in exports.modules.keys() {
             let mut target = prefix_tokens.clone();
-            target.push(Token::new(TokenType::Identifier, name.clone(), None, 0));
+            target.push(Token::identifier(name.clone()));
             rewrite.insert(name.clone(), target);
         }
         for (name, info) in exports.types.clone() {

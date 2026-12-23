@@ -11,12 +11,14 @@ use crate::{
     token::Object,
 };
 
+/// Represents a function in the interpreter, which can be called and may have a closure environment.
 #[derive(Clone)]
 pub struct Function {
     data: Rc<FunctionData>,
     pub closure: Env,
 }
 
+/// Represents the data associated with a function, including its declaration and whether it is an initializer.
 pub struct FunctionData {
     declaration: Rc<statement::Function>,
     is_initializer: bool,
@@ -79,8 +81,7 @@ impl Function {
             };
             let symbol = param
                 .name
-                .symbol()
-                .expect("parameter token must have an interned symbol");
+                .interned_symbol();
             environment.define_at(
                 param
                     .slot
@@ -148,6 +149,7 @@ impl Deref for Function {
     }
 }
 
+/// Represents a method that has been bound to a specific instance, allowing it to be called with that instance as the receiver.
 pub struct BoundMethod {
     receiver: NativeInstance,
     method: Function,

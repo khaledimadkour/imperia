@@ -122,35 +122,38 @@ impl ModuleLoader {
     }
 
     pub(crate) fn resolve(&self, segments: &[Token]) -> Option<ModuleId> {
-        let name = segments
-            .iter()
-            .map(|token| token.lexeme().to_owned())
-            .collect::<Vec<_>>()
-            .join(".");
-        if let Some((canonical, _)) = self.find_native_module(&name) {
+        let name = crate::datatype::dotted(segments);
+        if let Some(id) = self.native_module_id(&name) {
+            return Some(id);
+        }
+        let relative = crate::datatype::slashed(segments);
+        self.find_module_file(&relative).map(|path| {
+            ModuleId::File(path.canonicalize().unwrap_or(path))
+        })
+    }
+
+    fn native_module_id(&self, name: &str) -> Option<ModuleId> {
+        if let Some((canonical, _)) = self.find_native_module(name) {
             return Some(ModuleId::Native(canonical));
         }
-        if !name.contains('.') {
-            let mut matches: Vec<String> = self
-                .native_modules
-                .keys()
-                .filter(|key| {
-                    key.rsplit('.')
-                        .next()
-                        .is_some_and(|last| last.eq_ignore_ascii_case(&name))
-                })
-                .cloned()
-                .collect();
-            matches.sort();
-            if let Some(canonical) = matches.first() {
-                return Some(ModuleId::Native(canonical.clone()));
-            }
+        if name.contains('.') {
+            return None;
         }
-        let relative = segments
-            .iter()
-            .map(|token| token.lexeme().to_owned())
-            .collect::<Vec<_>>()
-            .join("/");
+        let mut matches: Vec<String> = self
+            .native_modules
+            .keys()
+            .filter(|key| {
+                key.rsplit('.')
+                    .next()
+                    .is_some_and(|last| last.eq_ignore_ascii_case(name))
+            })
+            .cloned()
+            .collect();
+        matches.sort();
+        matches.first().cloned().map(ModuleId::Native)
+    }
+
+    fn find_module_file(&self, relative: &str) -> Option<PathBuf> {
         let mut roots = self.library_roots.clone();
         for id in self.cache.keys() {
             if let Some(parent) = id.file_path().and_then(Path::parent)
@@ -166,15 +169,11 @@ impl ModuleLoader {
             }
             let candidates = [
                 root.join(format!("{}.impr", relative)),
-                root.join(&relative).join("mod.impr"),
+                root.join(relative).join("mod.impr"),
                 root.join("lib").join(format!("{}.impr", relative)),
             ];
-            for candidate in candidates {
-                if candidate.is_file() {
-                    return Some(ModuleId::File(
-                        candidate.canonicalize().unwrap_or(candidate),
-                    ));
-                }
+            if let Some(candidate) = candidates.into_iter().find(|candidate| candidate.is_file()) {
+                return Some(candidate);
             }
         }
         None
@@ -282,7 +281,7 @@ impl ModuleLoader {
                 .iter()
                 .enumerate()
                 .map(|(index, datatype)| statement::Param {
-                    name: Token::new(TokenType::Identifier, format!("arg{}", index), None, 0),
+                    name: Token::identifier(format!("arg{}", index)),
                     datatype: datatype.clone(),
                     slot: std::cell::Cell::new(None),
                 })
@@ -290,7 +289,7 @@ impl ModuleLoader {
             statements.push(Statement::FunctionSig(statement::FunctionSig {
                 visibility: Some(public.clone()),
                 purity: None,
-                name: Token::new(TokenType::Identifier, function.name.clone(), None, 0),
+                name: Token::identifier(function.name.clone()),
                 generics: vec![],
                 params,
                 return_type: Some(function.ret.clone()),
@@ -299,7 +298,7 @@ impl ModuleLoader {
         for constant in module.consts() {
             statements.push(Statement::Const(statement::Const {
                 visibility: Some(public.clone()),
-                name: Token::new(TokenType::Identifier, constant.name.clone(), None, 0),
+                name: Token::identifier(constant.name.clone()),
                 datatype: constant.datatype.clone(),
                 value: Rc::new(Expression::Literal(expression::LiteralExpr {
                     value: Some(constant.value.clone()),
@@ -309,23 +308,13 @@ impl ModuleLoader {
         for nested in module.modules() {
             let mut segments: Vec<Token> = full_name
                 .split('.')
-                .map(|part| Token::new(TokenType::Identifier, part.to_string(), None, 0))
+                .map(|part| Token::identifier(part.to_string()))
                 .collect();
-            segments.push(Token::new(
-                TokenType::Identifier,
-                nested.name().to_string(),
-                None,
-                0,
-            ));
+            segments.push(Token::identifier(nested.name().to_string()));
             statements.push(Statement::Invoke(statement::Invoke {
                 path: crate::datatype::Path { segments },
                 slot: std::cell::Cell::new(None),
-                alias: Some(Token::new(
-                    TokenType::Identifier,
-                    nested.name().to_string(),
-                    None,
-                    0,
-                )),
+                alias: Some(Token::identifier(nested.name().to_string())),
             }));
         }
         statements

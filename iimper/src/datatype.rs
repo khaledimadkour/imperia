@@ -1,5 +1,6 @@
 use crate::token::Token;
 
+/// Represents a data type in the interpreter, which can be a primitive type, array, tuple, named type, function type, or self type.
 #[derive(PartialEq, Clone, Debug)]
 pub enum DataType {
     Primitive(Token, PrimitiveDataType),
@@ -23,6 +24,7 @@ impl DataType {
     }
 }
 
+/// Represents a primitive data type in the interpreter, such as string, integer, float, boolean, etc.
 #[derive(PartialEq, Clone, Debug)]
 pub enum PrimitiveDataType {
     Str,
@@ -37,7 +39,36 @@ pub enum PrimitiveDataType {
     Value,
 }
 
+/// Represents a path in the type system, consisting of segments that can be used to refer to types or modules.
 #[derive(PartialEq, Clone, Debug)]
 pub struct Path {
     pub segments: Vec<Token>,
+}
+
+impl Path {
+    pub fn dotted(&self) -> String {
+        dotted(&self.segments)
+    }
+
+    pub fn slashed(&self) -> String {
+        slashed(&self.segments)
+    }
+}
+
+/// Joins path segments with `.` for display and symbol keys.
+pub fn dotted(segments: &[Token]) -> String {
+    join(segments, ".")
+}
+
+/// Joins path segments with `/` for module file lookup.
+pub fn slashed(segments: &[Token]) -> String {
+    join(segments, "/")
+}
+
+fn join(segments: &[Token], separator: &str) -> String {
+    segments
+        .iter()
+        .map(Token::lexeme)
+        .collect::<Vec<_>>()
+        .join(separator)
 }

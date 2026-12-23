@@ -1,7 +1,7 @@
 use super::*;
 
 impl<'a> Resolver<'a> {
-    pub(super) fn subst_ty(ty: &Ty, map: &HashMap<String, Ty>) -> Ty {
+    pub(super) fn subst_ty(ty: &Ty, map: &TypeArguments) -> Ty {
         match ty {
             Ty::Generic(name) => map.get(name).cloned().unwrap_or_else(|| ty.clone()),
             Ty::Array(inner) => Ty::Array(Box::new(Self::subst_ty(inner, map))),
@@ -109,7 +109,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn resolve_datatype_value(
         &self,
         datatype: &DataType,
-        generics: &HashMap<String, Ty>,
+        generics: &TypeArguments,
         alias_seen: &mut HashSet<String>,
     ) -> Ty {
         match datatype {
@@ -328,7 +328,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn ty_from_datatype(
         &mut self,
         datatype: &DataType,
-        generics: &HashMap<String, Ty>,
+        generics: &TypeArguments,
         alias_stack: &mut Vec<String>,
     ) -> Ty {
         match datatype {
@@ -481,7 +481,7 @@ impl<'a> Resolver<'a> {
         self.ty_from_datatype(datatype, &generics, &mut stack)
     }
 
-    pub(super) fn sig_to_func_ty(&mut self, sig: &FuncSigInfo, outer_generics: &HashMap<String, Ty>) -> Ty {
+    pub(super) fn sig_to_func_ty(&mut self, sig: &FuncSigInfo, outer_generics: &TypeArguments) -> Ty {
         let mut map = outer_generics.clone();
         for generic in &sig.generics {
             let name = generic.name.lexeme().to_owned();
@@ -733,7 +733,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    pub(super) fn generic_placeholder_types(generics: &[GenericParam]) -> HashMap<String, Ty> {
+    pub(super) fn generic_placeholder_types(generics: &[GenericParam]) -> TypeArguments {
         generics
             .iter()
             .enumerate()
@@ -746,7 +746,7 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    pub(super) fn generic_value_map(&self, owner: &str, args: &[Ty]) -> HashMap<String, Ty> {
+    pub(super) fn generic_value_map(&self, owner: &str, args: &[Ty]) -> TypeArguments {
         let Some(info) = self.types.get(owner) else {
             return HashMap::new();
         };
@@ -765,7 +765,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn sig_shape(
         &mut self,
         sig: &FuncSigInfo,
-        type_map: &HashMap<String, Ty>,
+        type_map: &TypeArguments,
     ) -> (Vec<Ty>, Ty, Purity, usize) {
         let mut map = type_map.clone();
         for (index, generic) in sig.generics.iter().enumerate() {
@@ -821,9 +821,9 @@ impl<'a> Resolver<'a> {
     pub(super) fn compare_methods(
         &mut self,
         required: &MethodDecl,
-        required_map: &HashMap<String, Ty>,
+        required_map: &TypeArguments,
         provided: &MethodDecl,
-        provided_map: &HashMap<String, Ty>,
+        provided_map: &TypeArguments,
         label: &str,
     ) {
         let (required_params, required_ret, required_purity, required_method_generics) =
@@ -1479,7 +1479,7 @@ impl<'a> Resolver<'a> {
                         ),
                     );
                 }
-                let map: HashMap<String, Ty> = info
+                let map: TypeArguments = info
                     .generics
                     .iter()
                     .enumerate()

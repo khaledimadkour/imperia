@@ -71,53 +71,38 @@ impl Token {
         }
     }
 
+    /// Builds a synthetic identifier token with no source span.
+    pub fn identifier(name: impl Into<String>) -> Self {
+        Self::new(TokenType::Identifier, name.into(), None, 0)
+    }
+
+    /// Sets the interned symbol for this token.
     pub(crate) fn with_symbol(mut self, symbol: Symbol) -> Self {
         self.symbol = Some(symbol);
         self
     }
 
+    /// Sets the source file for this token.
     pub fn with_source(mut self, source: Arc<SourceFile>) -> Self {
         self.source = Some(source);
         self
     }
 
-    pub fn source(&self) -> Option<&Arc<SourceFile>> {
-        self.source.as_ref()
-    }
-
-    pub fn token_type(&self) -> TokenType {
-        self.token_type
-    }
-
-    pub fn symbol(&self) -> Option<Symbol> {
-        self.symbol
-    }
-
-    pub fn lexeme(&self) -> &str {
-        &self.lexeme
-    }
-
-    pub fn literal(&self) -> &Option<Object> {
-        &self.literal
-    }
-
-    pub fn line(&self) -> u32 {
-        self.line
-    }
-
-    pub fn column(&self) -> u32 {
-        self.column
-    }
-
-    /// Returns the token's UTF-8 byte offset within its source.
+    // Getters for the Token fields
     #[allow(dead_code)]
-    pub fn offset(&self) -> usize {
-        self.offset
-    }
+    pub fn offset(&self)     -> usize                    { self.offset          }
+    pub fn token_type(&self) -> TokenType                { self.token_type      }
+    pub fn lexeme(&self)     -> &str                     { &self.lexeme         }
+    pub fn literal(&self)    -> &Option<Object>          { &self.literal        }
+    pub fn line(&self)       -> u32                      { self.line            }
+    pub fn column(&self)     -> u32                      { self.column          }
+    pub fn length(&self)     -> usize                    { self.length          }
+    pub fn source(&self)     -> Option<&Arc<SourceFile>> { self.source.as_ref() }
+    pub fn symbol(&self)     -> Option<Symbol>           { self.symbol          }
 
-    /// Returns the token's UTF-8 byte length.
-    pub fn length(&self) -> usize {
-        self.length
+    /// Returns the interned symbol for this token, panicking if it is not set.
+    pub fn interned_symbol(&self) -> Symbol {
+        self.symbol().expect("token must have an interned symbol")
     }
 }
 
@@ -238,6 +223,20 @@ pub(crate) trait CastContext {
     fn current_self(&self) -> Option<Object>;
 }
 
+fn write_joined(
+    f: &mut std::fmt::Formatter<'_>,
+    values: &[Object],
+    separator: &str,
+) -> std::fmt::Result {
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            write!(f, "{separator}")?;
+        }
+        write!(f, "{value}")?;
+    }
+    Ok(())
+}
+
 impl std::fmt::Display for Object {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -247,28 +246,31 @@ impl std::fmt::Display for Object {
             Object::Float(fl) => write!(f, "{}", fl),
             Object::Boolean(b) => write!(f, "{}", b),
             Object::Array(a) => {
-                let values: Vec<String> = a.borrow().iter().map(|v| v.to_string()).collect();
-                write!(f, "[{}]", values.join(", "))
+                write!(f, "[")?;
+                write_joined(f, &a.borrow(), ", ")?;
+                write!(f, "]")
             }
             Object::Tuple(t) => {
-                let values: Vec<String> = t.borrow().iter().map(|v| v.to_string()).collect();
+                let values = t.borrow();
+                write!(f, "(")?;
+                write_joined(f, &values, ", ")?;
                 if values.len() == 1 {
-                    write!(f, "({},)", values[0])
-                } else {
-                    write!(f, "({})", values.join(", "))
+                    write!(f, ",")?;
                 }
+                write!(f, ")")
             }
             Object::Callable(c) => write!(f, "{:?}", c),
             Object::Instance(i) => write!(f, "{:?}", i),
             Object::EnumType(e) => write!(f, "{}", e.name),
             Object::EnumConstructor(e, variant) => write!(f, "{}.{}", e.name, variant),
             Object::EnumValue(v) => {
+                write!(f, "{}.{}", v.enum_name, v.variant)?;
                 if v.fields.is_empty() {
-                    write!(f, "{}.{}", v.enum_name, v.variant)
-                } else {
-                    let values: Vec<String> = v.fields.iter().map(|v| v.to_string()).collect();
-                    write!(f, "{}.{}({})", v.enum_name, v.variant, values.join(", "))
+                    return Ok(());
                 }
+                write!(f, "(")?;
+                write_joined(f, &v.fields, ", ")?;
+                write!(f, ")")
             }
             Object::Foreign(_) => write!(f, "<foreign>"),
             Object::Void => write!(f, "Void"),
@@ -317,6 +319,98 @@ impl Object {
         Object::Array(Rc::new(RefCell::new(elements)))
     }
 
+    fn cast_failed(token: &Token, target: &str) -> ExecOutcome {
+        Interpreter::type_error_at(token, &format!("Cannot cast value to {}.", target))
+    }
+
+    fn cast_to_str(value: Object, token: &Token) -> Result<Object, ExecOutcome> {
+        match value {
+            Object::String(_) => Ok(value),
+            Object::Char(c) => Ok(Object::String(c.to_string())),
+            Object::Integer(i) => Ok(Object::String(i.to_string())),
+            Object::Float(f) => Ok(Object::String(f.to_string())),
+            Object::Boolean(b) => Ok(Object::String(b.to_string())),
+            _ => Err(Self::cast_failed(token, "Str")),
+        }
+    }
+
+    fn cast_to_int(value: Object, token: &Token) -> Result<Object, ExecOutcome> {
+        match value {
+            Object::Integer(_) => Ok(value),
+            Object::Char(c) => Ok(Object::Integer(c as u32 as i64)),
+            Object::Float(f) => Ok(Object::Integer(f.floor() as i64)),
+            Object::Boolean(b) => Ok(Object::Integer(if b { 1 } else { 0 })),
+            _ => Err(Self::cast_failed(token, "Int")),
+        }
+    }
+
+    fn cast_to_float(value: Object, token: &Token) -> Result<Object, ExecOutcome> {
+        match value {
+            Object::Float(_) => Ok(value),
+            Object::Integer(i) => Ok(Object::Float(OrderedFloat(i as f64))),
+            Object::Char(c) => Ok(Object::Float(OrderedFloat(c as u32 as f64))),
+            Object::Boolean(b) => Ok(Object::Float(OrderedFloat(if b { 1.0 } else { 0.0 }))),
+            _ => Err(Self::cast_failed(token, "Float")),
+        }
+    }
+
+    fn cast_to_bool(value: Object, token: &Token) -> Result<Object, ExecOutcome> {
+        match value {
+            Object::Boolean(_) => Ok(value),
+            Object::Integer(i) => Ok(Object::Boolean(i != 0)),
+            Object::Float(f) => Ok(Object::Boolean(f.into_inner() != 0.0)),
+            Object::Char(c) => Ok(Object::Boolean(c != '\0')),
+            Object::String(s) => Ok(Object::Boolean(!s.is_empty())),
+            _ => Err(Self::cast_failed(token, "Bool")),
+        }
+    }
+
+    fn cast_to_char(value: Object, token: &Token) -> Result<Object, ExecOutcome> {
+        match value {
+            Object::Char(_) => Ok(value),
+            Object::Integer(i) => {
+                let code = u32::try_from(i).map_err(|_| Self::cast_failed(token, "Char"))?;
+                char::from_u32(code)
+                    .map(Object::Char)
+                    .ok_or_else(|| Self::cast_failed(token, "Char"))
+            }
+            Object::Float(f) => {
+                let number = f.into_inner();
+                if !number.is_finite() || number < 0.0 || number > u32::MAX as f64 {
+                    return Err(Self::cast_failed(token, "Char"));
+                }
+                char::from_u32(number.floor() as u32)
+                    .map(Object::Char)
+                    .ok_or_else(|| Self::cast_failed(token, "Char"))
+            }
+            Object::String(s) => {
+                let mut chars = s.chars();
+                let Some(c) = chars.next() else {
+                    return Err(Self::cast_failed(token, "Char"));
+                };
+                if chars.next().is_some() {
+                    return Err(Self::cast_failed(token, "Char"));
+                }
+                Ok(Object::Char(c))
+            }
+            _ => Err(Self::cast_failed(token, "Char")),
+        }
+    }
+
+    fn cast_to_void(value: Object, token: &Token) -> Result<Object, ExecOutcome> {
+        match value {
+            Object::Void => Ok(Object::Void),
+            _ => Err(Self::cast_failed(token, "Void")),
+        }
+    }
+
+    fn cast_to_foreign(value: Object, token: &Token) -> Result<Object, ExecOutcome> {
+        match value {
+            Object::Foreign(_) => Ok(value),
+            _ => Err(Self::cast_failed(token, "Foreign")),
+        }
+    }
+
     pub(crate) fn cast(
         value: Object,
         datatype: &DataType,
@@ -335,109 +429,17 @@ impl Object {
     ) -> Result<Object, ExecOutcome> {
         match datatype {
             DataType::Primitive(_, primitive) => match primitive {
-                PrimitiveDataType::Str => match value {
-                    Object::String(_) => Ok(value),
-                    Object::Char(c) => Ok(Object::String(c.to_string())),
-                    Object::Integer(i) => Ok(Object::String(i.to_string())),
-                    Object::Float(f) => Ok(Object::String(f.to_string())),
-                    Object::Boolean(b) => Ok(Object::String(b.to_string())),
-                    _ => Err(Interpreter::type_error_at(
-                        token,
-                        "Cannot cast value to Str.",
-                    )),
-                },
-                PrimitiveDataType::Int | PrimitiveDataType::Int64 => match value {
-                    Object::Integer(_) => Ok(value),
-                    Object::Char(c) => Ok(Object::Integer(c as u32 as i64)),
-                    Object::Float(f) => Ok(Object::Integer(f.floor() as i64)),
-                    Object::Boolean(b) => Ok(Object::Integer(if b { 1 } else { 0 })),
-                    _ => Err(Interpreter::type_error_at(
-                        token,
-                        "Cannot cast value to Int.",
-                    )),
-                },
-                PrimitiveDataType::Float | PrimitiveDataType::Float64 => match value {
-                    Object::Float(_) => Ok(value),
-                    Object::Integer(i) => Ok(Object::Float(OrderedFloat(i as f64))),
-                    Object::Char(c) => Ok(Object::Float(OrderedFloat(c as u32 as f64))),
-                    Object::Boolean(b) => {
-                        Ok(Object::Float(OrderedFloat(if b { 1.0 } else { 0.0 })))
-                    }
-                    _ => Err(Interpreter::type_error_at(
-                        token,
-                        "Cannot cast value to Float.",
-                    )),
-                },
-                PrimitiveDataType::Bool => match value {
-                    Object::Boolean(_) => Ok(value),
-                    Object::Integer(i) => Ok(Object::Boolean(i != 0)),
-                    Object::Float(f) => Ok(Object::Boolean(f.into_inner() != 0.0)),
-                    Object::Char(c) => Ok(Object::Boolean(c != '\0')),
-                    Object::String(s) => Ok(Object::Boolean(!s.is_empty())),
-                    _ => Err(Interpreter::type_error_at(
-                        token,
-                        "Cannot cast value to Bool.",
-                    )),
-                },
-                PrimitiveDataType::Char => match value {
-                    Object::Char(_) => Ok(value),
-                    Object::Integer(i) => {
-                        let code = u32::try_from(i).map_err(|_| {
-                            Interpreter::type_error_at(token, "Cannot cast value to Char.")
-                        })?;
-                        char::from_u32(code).map(Object::Char).ok_or_else(|| {
-                            Interpreter::type_error_at(token, "Cannot cast value to Char.")
-                        })
-                    }
-                    Object::Float(f) => {
-                        let number = f.into_inner();
-                        if !number.is_finite() || number < 0.0 || number > u32::MAX as f64 {
-                            return Err(Interpreter::type_error_at(
-                                token,
-                                "Cannot cast value to Char.",
-                            ));
-                        }
-                        char::from_u32(number.floor() as u32)
-                            .map(Object::Char)
-                            .ok_or_else(|| {
-                                Interpreter::type_error_at(token, "Cannot cast value to Char.")
-                            })
-                    }
-                    Object::String(s) => {
-                        let mut chars = s.chars();
-                        let Some(c) = chars.next() else {
-                            return Err(Interpreter::type_error_at(
-                                token,
-                                "Cannot cast value to Char.",
-                            ));
-                        };
-                        if chars.next().is_some() {
-                            return Err(Interpreter::type_error_at(
-                                token,
-                                "Cannot cast value to Char.",
-                            ));
-                        }
-                        Ok(Object::Char(c))
-                    }
-                    _ => Err(Interpreter::type_error_at(
-                        token,
-                        "Cannot cast value to Char.",
-                    )),
-                },
-                PrimitiveDataType::Void => match value {
-                    Object::Void => Ok(Object::Void),
-                    _ => Err(Interpreter::type_error_at(
-                        token,
-                        "Cannot cast value to Void.",
-                    )),
-                },
-                PrimitiveDataType::Foreign => match value {
-                    Object::Foreign(_) => Ok(value),
-                    _ => Err(Interpreter::type_error_at(
-                        token,
-                        "Cannot cast value to Foreign.",
-                    )),
-                },
+                PrimitiveDataType::Str => Self::cast_to_str(value, token),
+                PrimitiveDataType::Int | PrimitiveDataType::Int64 => {
+                    Self::cast_to_int(value, token)
+                }
+                PrimitiveDataType::Float | PrimitiveDataType::Float64 => {
+                    Self::cast_to_float(value, token)
+                }
+                PrimitiveDataType::Bool => Self::cast_to_bool(value, token),
+                PrimitiveDataType::Char => Self::cast_to_char(value, token),
+                PrimitiveDataType::Void => Self::cast_to_void(value, token),
+                PrimitiveDataType::Foreign => Self::cast_to_foreign(value, token),
                 PrimitiveDataType::Value => Ok(value),
             },
             DataType::Array(_, inner) => match value {

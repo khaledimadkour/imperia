@@ -18,6 +18,9 @@ use crate::{
     token_type::TokenType,
 };
 
+/// Represents a type in the type system.
+type TypeArguments = HashMap<String, Ty>;
+
 #[derive(Clone, Debug, PartialEq)]
 enum Ty {
     Str,
@@ -39,6 +42,7 @@ enum Ty {
     EnumCtor(String, String, Vec<Ty>, Vec<GenericInfo>),
 }
 
+/// Represents a function type, including its generics, parameters, return type, and purity.
 #[derive(Clone, Debug, PartialEq)]
 struct FuncTy {
     generics: Vec<GenericInfo>,
@@ -47,12 +51,14 @@ struct FuncTy {
     purity: Purity,
 }
 
+/// Represents information about a generic parameter, including its name and bounds.
 #[derive(Clone, Debug, PartialEq)]
 struct GenericInfo {
     name: String,
     bounds: Vec<String>,
 }
 
+/// Represents the purity of a function or method, which can be pure, impure, or default.
 #[derive(Clone, Debug, PartialEq)]
 enum Purity {
     Pure,
@@ -60,6 +66,7 @@ enum Purity {
     Default,
 }
 
+/// Represents information about a variable, including its type, initialization status, and slot index.
 #[derive(Clone, Debug)]
 struct VarInfo {
     ty: Ty,
@@ -67,6 +74,7 @@ struct VarInfo {
     slot: usize,
 }
 
+/// Represents information about a function signature, including its name, generics, parameters, return type, inferred return type, purity, visibility, and token.
 #[derive(Clone, Debug)]
 struct FuncSigInfo {
     name: String,
@@ -79,12 +87,14 @@ struct FuncSigInfo {
     token: Token,
 }
 
+/// Represents information about a method declaration, including its signature and optional body.
 #[derive(Clone, Debug)]
 struct MethodDecl {
     sig: FuncSigInfo,
     body: Option<Box<Statement>>,
 }
 
+/// Represents information about a field declaration, including its name, datatype, and optional visibility.
 #[derive(Clone, Debug)]
 struct FieldDecl {
     name: Token,
@@ -92,12 +102,14 @@ struct FieldDecl {
     visibility: Option<Token>,
 }
 
+/// Represents information about a variant declaration, including its name and fields.
 #[derive(Clone, Debug)]
 struct VariantDecl {
     name: Token,
     fields: Vec<DataType>,
 }
 
+/// Represents the kind of a type, which can be a class, trait, struct, enum, or module.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TypeKind {
     Class,
@@ -107,6 +119,7 @@ enum TypeKind {
     Module,
 }
 
+/// Represents information about a type, including its name, kind, generics, supertypes, fields, methods, variants, visibility, and token.
 #[derive(Clone, Debug)]
 struct TypeInfo {
     name: String,
@@ -120,6 +133,7 @@ struct TypeInfo {
     token: Token,
 }
 
+/// Represents information about an alias, including its generics, datatype, and optional visibility.
 #[derive(Clone, Debug)]
 struct AliasInfo {
     generics: Vec<GenericParam>,
@@ -127,6 +141,7 @@ struct AliasInfo {
     visibility: Option<Token>,
 }
 
+/// Represents the exports of a module, including functions, constants, types, aliases, submodules, source module ID, and all names.
 #[derive(Clone, Debug)]
 struct ModuleExports {
     functions: HashMap<String, FuncSigInfo>,
@@ -138,6 +153,7 @@ struct ModuleExports {
     all_names: HashSet<String>,
 }
 
+/// Represents a global symbol, which can be a function, constant, or invoke.
 #[derive(Clone, Debug)]
 enum GlobalSymbol {
     Function(FuncSigInfo),
@@ -149,6 +165,7 @@ enum GlobalSymbol {
     Invoke,
 }
 
+/// Represents information about member access, including the type, whether it is a field, and whether it is dynamic.
 #[derive(Clone, Debug)]
 struct MemberAccess {
     ty: Ty,
@@ -156,6 +173,7 @@ struct MemberAccess {
     dynamic: bool,
 }
 
+/// Represents information about a found member, including its type, declaring type, visibility, and whether it is a field.
 #[derive(Clone, Debug)]
 struct MemberFound {
     ty: Ty,
@@ -164,12 +182,14 @@ struct MemberFound {
     is_field: bool,
 }
 
+/// Represents the context for return type checking, including the expected type, whether it is flexible, and inferred types.
 struct ReturnContext {
     expected: Ty,
     flexible: bool,
     inferred: Vec<Ty>,
 }
 
+/// Represents the context for checking the body of a callable (function or method), including parameters, generics, return type, body, function type, purity, flexibility, and token.
 struct CallableBodyContext<'a> {
     params: &'a [Param],
     generics: &'a [GenericParam],
@@ -181,6 +201,7 @@ struct CallableBodyContext<'a> {
     token: &'a Token,
 }
 
+/// Represents the state of the resolver, including globals, aliases, types, modules, module sources, module exports cache, invoke stack, and REPL scope.
 #[derive(Debug, Default)]
 pub(crate) struct ResolverState {
     globals: HashMap<String, GlobalSymbol>,
@@ -193,6 +214,7 @@ pub(crate) struct ResolverState {
     repl_scope: HashMap<String, VarInfo>,
 }
 
+/// Represents the resolver, which is responsible for resolving types, variables, and other symbols in the program.
 pub(crate) struct Resolver<'a> {
     diagnostics: &'a mut Diagnostics,
     interpreter: &'a mut Interpreter,
@@ -208,7 +230,7 @@ pub(crate) struct Resolver<'a> {
     current_callable_token: Option<Token>,
     return_contexts: Vec<ReturnContext>,
     loop_depth: usize,
-    generics: HashMap<String, Ty>,
+    generics: TypeArguments,
     generic_bounds: HashMap<String, Vec<String>>,
     suppress_bounds: bool,
     inference_hint: Option<Ty>,
@@ -360,14 +382,10 @@ impl<'a> Resolver<'a> {
     }
 
     fn path_key(path: &Path) -> String {
-        path.segments
-            .iter()
-            .map(|t| t.lexeme().to_owned())
-            .collect::<Vec<_>>()
-            .join(".")
+        path.dotted()
     }
 
-    fn type_generic_map(generics: &[GenericParam], args: &[Ty]) -> HashMap<String, Ty> {
+    fn type_generic_map(generics: &[GenericParam], args: &[Ty]) -> TypeArguments {
         let mut map = HashMap::new();
         for (index, param) in generics.iter().enumerate() {
             map.insert(
@@ -378,7 +396,7 @@ impl<'a> Resolver<'a> {
         map
     }
 
-    fn generic_placeholder_map(generics: &[GenericParam]) -> HashMap<String, Ty> {
+    fn generic_placeholder_map(generics: &[GenericParam]) -> TypeArguments {
         let mut map = HashMap::new();
         for param in generics {
             let name = param.name.lexeme().to_owned();

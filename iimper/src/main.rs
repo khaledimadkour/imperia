@@ -6,6 +6,7 @@ use std::{
 
 use iimper::Imperia;
 
+/// The main entry point for the Imperia interpreter.
 fn main() {
     let args: Vec<String> = env::args().collect();
 
@@ -24,11 +25,13 @@ fn main() {
 /// Runs the Imperia file
 fn run_file(path: &str) {
     let mut imperia = Imperia::new(false);
+
     imperia.set_script_dir(
         std::path::Path::new(path)
             .parent()
             .map(|parent| parent.to_path_buf()),
     );
+    
     let contents = match fs::read_to_string(path) {
         Ok(c) => c,
         Err(e) => {
@@ -41,6 +44,7 @@ fn run_file(path: &str) {
             exit(66); // Sysexit code EX_NOINPUT
         }
     };
+    
     imperia.run(&contents, path);
 
     if imperia.had_runtime_error() {

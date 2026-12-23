@@ -5,12 +5,14 @@ use crate::{
     token::{SourceFile, Token},
 };
 
+/// Represents the kind of diagnostic, either compile-time or runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
     Compile,
     Runtime,
 }
 
+/// Represents a single diagnostic entry, including its kind, location, message, and optional source file.
 #[derive(Clone, Debug)]
 pub struct DiagnosticEntry {
     pub kind: DiagnosticKind,
@@ -21,6 +23,7 @@ pub struct DiagnosticEntry {
     pub source: Option<Arc<SourceFile>>,
 }
 
+/// Represents a collection of diagnostic entries, allowing for error reporting and management.
 #[derive(Default)]
 pub(crate) struct Diagnostics {
     entries: Vec<DiagnosticEntry>,
@@ -134,3 +137,76 @@ impl Diagnostics {
         });
     }
 }
+
+/// Prints one diagnostic with its source line and an underline below the token.
+pub(crate) fn render(entry: &DiagnosticEntry) {
+    let line = entry.line;
+    let column = entry.column;
+    let length = entry.length;
+    let message = entry.message.as_str();
+    let source = entry.source.clone();
+
+        let color = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let (bold, red, blue, reset) = if color {
+            ("\x1b[1m", "\x1b[31m", "\x1b[34m", "\x1b[0m")
+        } else {
+            ("", "", "", "")
+        };
+
+        eprintln!("{}{}error{}: {}", bold, red, reset, message);
+
+        let name = source
+            .as_ref()
+            .map(|source| source.name.clone())
+            .unwrap_or_else(|| "<script>".to_string());
+        
+        match column {
+            Some(column) if column > 0 => eprintln!("{} --> {}:{}:{}", blue, name, line, column),
+            _ => eprintln!("{} --> {}:{}", blue, name, line),
+        }
+
+        let Some(source) = source else { return; };
+        let Some(text) = source.text.split('\n').nth(line.saturating_sub(1) as usize) else { return; };
+
+        let text = text.trim_end_matches('\r');
+        let number = line.to_string();
+        let gutter = " ".repeat(number.len());
+
+        eprintln!("{}{} |{}", blue, gutter, reset);
+        eprintln!("{}{} |{} {}", blue, number, reset, text);
+
+        if let Some(column) = column && column > 0 {
+            let display_width = |c| if c == '\t' { 4 } else { 1 };
+
+            let prefix: usize = text
+                .chars()
+                .take(column as usize - 1)
+                .map(display_width)
+                .sum();
+            
+            let width: usize = text
+                .chars()
+                .skip(column as usize - 1)
+                .scan(0, |bytes, character| {
+                    if *bytes >= length.max(1) {
+                        return None;
+                    }
+                    *bytes += character.len_utf8();
+                    Some(character)
+                })
+                .map(display_width)
+                .sum::<usize>()
+                .max(1);
+            
+            eprintln!(
+                "{}{} |{} {}{}{}{}",
+                blue,
+                gutter,
+                reset,
+                " ".repeat(prefix),
+                red,
+                "^".repeat(width),
+                reset
+            );
+        }
+    }

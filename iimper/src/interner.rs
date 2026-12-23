@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+/// Represents a symbol in the interner, which is a unique identifier for a string.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Symbol(u32);
 
@@ -9,6 +10,7 @@ impl Symbol {
     }
 }
 
+/// Represents an interner that manages the mapping between strings and unique symbols.
 #[derive(Debug, Default)]
 pub struct Interner {
     symbol_count: u32,

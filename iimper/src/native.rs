@@ -12,7 +12,6 @@ use crate::{
     error::{Diagnostic, ExecOutcome, RuntimeError},
     interpreter::Interpreter,
     token::{ForeignValue, Object, Token},
-    token_type::TokenType,
 };
 
 /// A Rust value that can be handed to Imperia.
@@ -28,7 +27,7 @@ pub trait FromObject: Sized {
 }
 
 fn token(lexeme: &str) -> Token {
-    Token::new(TokenType::Identifier, lexeme.to_string(), None, 0)
+    Token::identifier(lexeme.to_string())
 }
 
 fn primitive(lexeme: &str, primitive: PrimitiveDataType) -> DataType {
@@ -394,7 +393,7 @@ pub struct NativeFunction {
 
 impl NativeFunction {
     fn token(&self) -> Token {
-        Token::new(TokenType::Identifier, self.name.clone(), None, 0)
+        Token::identifier(self.name.clone())
     }
 }
 

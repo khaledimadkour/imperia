@@ -7,6 +7,7 @@ use std::{
 
 use crate::{error::ExecOutcome, interpreter::Interpreter, token::Object};
 
+/// Represents a callable entity in the interpreter, such as a function or method.
 pub trait Callable: Debug + Display + Any {
     fn arity(&self) -> usize;
     fn call(
@@ -17,6 +18,7 @@ pub trait Callable: Debug + Display + Any {
     fn as_any(&self) -> &dyn Any;
 }
 
+/// Represents a callable object that wraps a function implementing the Callable trait.
 #[derive(Clone)]
 pub struct CallableObject {
     pub func: Rc<dyn Callable>,

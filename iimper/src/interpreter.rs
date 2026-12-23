@@ -26,6 +26,7 @@ use crate::{
     token_type::TokenType,
 };
 
+/// An Interpreter for the Imperia programming language, responsible for executing statements and evaluating expressions.
 #[derive(Debug)]
 pub struct Interpreter {
     environment: Env,
@@ -39,6 +40,7 @@ pub struct Interpreter {
     main_symbol: crate::Symbol,
 }
 
+/// Represents the status of a constant.
 #[derive(Debug)]
 enum PendingConst {
     Unresolved(Box<DataType>, Rc<Expression>, Box<Token>),
@@ -46,6 +48,7 @@ enum PendingConst {
     Done,
 }
 
+/// Represents the target of the instantiation process.
 enum Target {
     Local(usize, usize, crate::Symbol, Token),
     Global(crate::Symbol, Token),
@@ -123,7 +126,7 @@ impl Interpreter {
         if let Some(value) = self.module_loader.cached_value(id) {
             return Ok(value);
         }
-        let token = Token::new(TokenType::Identifier, id.display_name(), None, 0);
+        let token = Token::identifier(id.display_name());
         if self.module_loader.is_loading(id) {
             return Err(Self::runtime_error(&token, "Cyclic invoke."));
         }
@@ -438,7 +441,7 @@ impl Interpreter {
         match slot {
             Some(index) => self.environment.define_at(
                 index,
-                token.symbol().expect("declaration token must be interned"),
+                token.interned_symbol(),
                 value,
             ),
             None => self.environment.define_token(token, value),
@@ -703,7 +706,7 @@ impl Interpreter {
             Pattern::Capture(capture) => {
                 if capture.path.segments.len() == 1 {
                     let name = &capture.path.segments[0];
-                    let symbol = name.symbol().expect("pattern token must have a symbol");
+                    let symbol = name.interned_symbol();
                     bindings.push((capture.slot.get(), symbol, subject.clone()));
                     Ok(true)
                 } else {
@@ -736,7 +739,7 @@ impl Interpreter {
                     return Ok(false);
                 }
                 for field in &struct_pattern.fields {
-                    let Some(value) = instance.get_field(field.name.symbol().expect("pattern field token must be interned")) else {
+                    let Some(value) = instance.get_field(field.name.interned_symbol()) else {
                         return Ok(false);
                     };
                     if let Some(sub_pattern) = &field.pattern {
@@ -746,8 +749,7 @@ impl Interpreter {
                     } else {
                         let symbol = field
                             .name
-                            .symbol()
-                            .expect("pattern field token must have a symbol");
+                            .interned_symbol();
                         bindings.push((field.slot.get(), symbol, value));
                     }
                 }
@@ -863,7 +865,7 @@ impl Interpreter {
             match statement.slot.get() {
                 Some(index) => loop_env.define_at(
                     index,
-                    statement.name.symbol().expect("loop token must be interned"),
+                    statement.name.interned_symbol(),
                     item,
                 ),
                 None => loop_env.define_token(&statement.name, item),
@@ -1220,7 +1222,7 @@ impl expression::Visitor<Result<Object, ExecOutcome>> for Interpreter {
         let func = statement::Function {
             visibility: None,
             purity: None,
-            name: Token::new(TokenType::Identifier, "lambda".to_string(), None, 0),
+            name: Token::identifier("lambda".to_string()),
             generics: vec![],
             params: expression.params.clone(),
             return_type: expression.return_type.clone(),
@@ -1446,13 +1448,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
         else {
             return Ok(Object::Void);
         };
-        let display = statement
-            .path
-            .segments
-            .iter()
-            .map(|token| token.lexeme().to_owned())
-            .collect::<Vec<_>>()
-            .join(".");
+        let display = statement.path.dotted();
         let Some(path) = self.find_library(&statement.path.segments) else {
             return Err(Self::runtime_error(
                 &alias,
@@ -1525,40 +1521,13 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
         &mut self,
         statement: &statement::Class,
     ) -> Result<Object, ExecOutcome> {
-        let mut supertypes = vec![];
-        for supertype in &statement.supertypes {
-            let supertype_object = self.lookup_datatype_object(supertype)?;
-            let Object::Callable(callable) = supertype_object else {
-                return Err(Self::runtime_error(
-                    supertype.get_token(),
-                    "Expect class or trait in supertype.",
-                ));
-            };
-            let Some(class) = callable.func.as_any().downcast_ref::<NativeClass>() else {
-                return Err(Self::runtime_error(
-                    supertype.get_token(),
-                    "Expect class or trait in supertype.",
-                ));
-            };
-            supertypes.push(class.clone());
-        }
-
-        let mut methods: HashMap<crate::Symbol, Function> = HashMap::new();
-        for method in &statement.methods {
-            if let statement::Statement::Function(func) = method {
-                let function = Function::new(
-                    Rc::new(func.clone()),
-                    self.environment.clone(),
-                    func.name.lexeme() == "init",
-                );
-                methods.insert(func.name.symbol().expect("method token must be interned"), function);
-            }
-        }
-
+        let supertypes = self
+            .resolve_supertypes(&statement.supertypes, "Expect class or trait in supertype.")?;
+        let methods = self.class_methods(&statement.methods, true);
         let fields = statement
             .fields
             .iter()
-            .map(|field| field.name.symbol().expect("field token must be interned"))
+            .map(|field| field.name.interned_symbol())
             .collect();
         let class = NativeClass::new(
             statement.name.lexeme().to_owned(),
@@ -1566,9 +1535,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             methods,
             supertypes,
         );
-        self.globals.define_token(&statement.name, Object::Callable(CallableObject {
-                func: Rc::new(class),
-            }));
+        self.define_type_object(&statement.name, class);
         Ok(Object::Void)
     }
 
@@ -1576,42 +1543,16 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
         &mut self,
         statement: &statement::Trait,
     ) -> Result<Object, ExecOutcome> {
-        let mut supertypes = vec![];
-        for supertype in &statement.supertypes {
-            let supertype_object = self.lookup_datatype_object(supertype)?;
-            let Object::Callable(callable) = supertype_object else {
-                return Err(Self::runtime_error(
-                    supertype.get_token(),
-                    "Expect trait in supertype.",
-                ));
-            };
-            let Some(class) = callable.func.as_any().downcast_ref::<NativeClass>() else {
-                return Err(Self::runtime_error(
-                    supertype.get_token(),
-                    "Expect trait in supertype.",
-                ));
-            };
-            supertypes.push(class.clone());
-        }
-
-        let mut methods: HashMap<crate::Symbol, Function> = HashMap::new();
-        for method in &statement.methods {
-            if let statement::Statement::Function(func) = method {
-                let function =
-                    Function::new(Rc::new(func.clone()), self.environment.clone(), false);
-                methods.insert(func.name.symbol().expect("method token must be interned"), function);
-            }
-        }
-
+        let supertypes =
+            self.resolve_supertypes(&statement.supertypes, "Expect trait in supertype.")?;
+        let methods = self.class_methods(&statement.methods, false);
         let trait_class = NativeClass::new(
             statement.name.lexeme().to_owned(),
             vec![],
             methods,
             supertypes,
         );
-        self.globals.define_token(&statement.name, Object::Callable(CallableObject {
-                func: Rc::new(trait_class),
-            }));
+        self.define_type_object(&statement.name, trait_class);
         Ok(Object::Void)
     }
 
@@ -1622,7 +1563,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
         let fields = statement
             .fields
             .iter()
-            .map(|field| field.name.symbol().expect("field token must be interned"))
+            .map(|field| field.name.interned_symbol())
             .collect();
         let structure = NativeClass::new(
             statement.name.lexeme().to_owned(),
@@ -1630,9 +1571,7 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             HashMap::new(),
             vec![],
         );
-        self.globals.define_token(&statement.name, Object::Callable(CallableObject {
-                func: Rc::new(structure),
-            }));
+        self.define_type_object(&statement.name, structure);
         Ok(Object::Void)
     }
 
@@ -1665,6 +1604,55 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
 }
 
 impl Interpreter {
+    fn resolve_supertypes(
+        &mut self,
+        datatypes: &[DataType],
+        message: &str,
+    ) -> Result<Vec<NativeClass>, ExecOutcome> {
+        let mut supertypes = vec![];
+        for supertype in datatypes {
+            let supertype_object = self.lookup_datatype_object(supertype)?;
+            let Object::Callable(callable) = supertype_object else {
+                return Err(Self::runtime_error(supertype.get_token(), message));
+            };
+            let Some(class) = callable.func.as_any().downcast_ref::<NativeClass>() else {
+                return Err(Self::runtime_error(supertype.get_token(), message));
+            };
+            supertypes.push(class.clone());
+        }
+        Ok(supertypes)
+    }
+
+    fn class_methods(
+        &self,
+        methods: &[statement::Statement],
+        recognizes_initializer: bool,
+    ) -> HashMap<crate::Symbol, Function> {
+        let mut table = HashMap::new();
+        for method in methods {
+            if let statement::Statement::Function(func) = method {
+                table.insert(
+                    func.name.interned_symbol(),
+                    Function::new(
+                        Rc::new(func.clone()),
+                        self.environment.clone(),
+                        recognizes_initializer && func.name.lexeme() == "init",
+                    ),
+                );
+            }
+        }
+        table
+    }
+
+    fn define_type_object(&mut self, name: &Token, class: NativeClass) {
+        self.globals.define_token(
+            name,
+            Object::Callable(CallableObject {
+                func: Rc::new(class),
+            }),
+        );
+    }
+
     fn lookup_datatype_object(&self, datatype: &DataType) -> Result<Object, ExecOutcome> {
         match datatype {
             DataType::Named(token, path, _) => self.lookup_path(path).map_err(|_| {
@@ -1688,12 +1676,7 @@ impl Interpreter {
 
     fn catch_datatype_key(datatype: &DataType) -> String {
         match datatype {
-            DataType::Named(_, path, _) => path
-                .segments
-                .iter()
-                .map(|token| token.lexeme().to_owned())
-                .collect::<Vec<_>>()
-                .join("."),
+            DataType::Named(_, path, _) => path.dotted(),
             other => other.get_token().lexeme().to_owned(),
         }
     }
@@ -1739,7 +1722,7 @@ impl Interpreter {
         match catch.slot.get() {
             Some(index) => environment.define_at(
                 index,
-                catch.name.symbol().expect("catch token must be interned"),
+                catch.name.interned_symbol(),
                 bound,
             ),
             None => environment.define_token(&catch.name, bound),

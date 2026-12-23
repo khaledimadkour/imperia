@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::token::{Object, SourceFile, Token};
 
+/// Represents the location of an error in the source code, including line, column, length, and optional source file.
 #[derive(Debug)]
 pub struct ErrorLocation {
     pub(crate) line: u32,
@@ -119,6 +120,7 @@ impl std::error::Error for Diagnostic {
     }
 }
 
+/// Represents a runtime error that occurs during the execution of the interpreter, including its location, message, and optional payload.
 #[derive(Debug)]
 pub struct RuntimeError {
     pub name: ErrorLocation,
@@ -144,6 +146,7 @@ impl RuntimeError {
     }
 }
 
+/// Represents a parse error that occurs during the parsing phase of the interpreter, including the token where the error occurred and an error message.
 #[derive(Debug)]
 pub struct ParseError {
     pub token: Option<Token>,
@@ -159,6 +162,7 @@ impl ParseError {
     }
 }
 
+/// Represents a type error that occurs during type checking in the interpreter, including its location and an error message.
 #[derive(Debug)]
 pub struct TypeError {
     pub name: ErrorLocation,

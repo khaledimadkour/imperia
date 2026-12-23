@@ -367,13 +367,7 @@ fn type_declaration_name(statement_value: &Statement) -> Option<String> {
 
 fn datatype_name(datatype: &DataType) -> Option<String> {
     match datatype {
-        DataType::Named(_, path, _) => Some(
-            path.segments
-                .iter()
-                .map(|segment| segment.lexeme().to_owned())
-                .collect::<Vec<String>>()
-                .join("."),
-        ),
+        DataType::Named(_, path, _) => Some(path.dotted()),
         _ => None,
     }
 }

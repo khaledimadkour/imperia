@@ -228,8 +228,7 @@ pub struct VariableExpr {
 impl VariableExpr {
     pub fn from_token(name: Token) -> Self {
         let symbol = name
-            .symbol()
-            .expect("variable token must have an interned symbol");
+            .interned_symbol();
         Self {
             name,
             symbol,

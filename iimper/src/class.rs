@@ -15,11 +15,13 @@ use crate::{
     token::{Object, Token},
 };
 
+/// Represents a native class in the interpreter, which can be instantiated and called.
 #[derive(Clone)]
 pub struct NativeClass {
     data: Rc<ClassData>,
 }
 
+/// Represents the data associated with a native class, including its name, fields, methods, supertypes, and initializer.
 pub struct ClassData {
     pub name: String,
     pub fields: Vec<Symbol>,
@@ -181,6 +183,7 @@ impl PartialEq for NativeClass {
     }
 }
 
+/// Represents an instance of a native class, holding its class and field values.
 #[derive(Clone)]
 pub struct NativeInstance {
     pub class: NativeClass,
@@ -201,8 +204,7 @@ impl NativeInstance {
 
     pub fn get(&self, name: &Token) -> Result<Object, ExecOutcome> {
         let symbol = name
-            .symbol()
-            .expect("property token must have an interned symbol");
+            .interned_symbol();
         if let Some(value) = self.get_symbol(symbol) {
             return Ok(value);
         }
@@ -225,8 +227,7 @@ impl NativeInstance {
 
     pub fn set(&self, name: &Token, value: Object) -> Result<(), ExecOutcome> {
         let symbol = name
-            .symbol()
-            .expect("property token must have an interned symbol");
+            .interned_symbol();
         if !self.fields.borrow().contains_key(&symbol) && !self.class.has_field(symbol) {
             return Err(Diagnostic::Runtime(RuntimeError::new(
                 name.clone(),

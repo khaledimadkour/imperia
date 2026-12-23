@@ -25,6 +25,7 @@ use crate::{
 
 type FunctionHead = (Token, Vec<GenericParam>, Vec<Param>, Option<DataType>);
 
+/// A Parser, responsible for parsing tokens into an abstract syntax tree (AST) representation of statements and expressions.
 pub struct Parser {
     tokens: Vec<Token>,
     current: usize,

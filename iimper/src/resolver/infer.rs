@@ -242,7 +242,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn bind_generic_bounds(
         &mut self,
         infos: &[GenericInfo],
-        map: &mut HashMap<String, Ty>,
+        map: &mut TypeArguments,
         token: &Token,
     ) {
         for info in infos {
@@ -269,7 +269,7 @@ impl<'a> Resolver<'a> {
         pattern: &Ty,
         actual: &Ty,
         allowed: &HashSet<String>,
-        map: &mut HashMap<String, Ty>,
+        map: &mut TypeArguments,
     ) {
         match pattern {
             Ty::Generic(name) => {
