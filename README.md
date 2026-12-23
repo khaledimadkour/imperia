@@ -16,6 +16,53 @@ Imperia code is read like Law, or a Royal Decree - a structured, purposeful, use
 
 This is currently a personal learning project. Contributions are not open yet, but feedback and discussion are very welcome via Issues.
 
+## Installation
+
+Prebuilt binaries are available on the
+[Releases](https://github.com/khaledimadkour/imperia/releases) page.
+
+### Linux (x86_64)
+
+1. Download `imperia-v1.0.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+   [latest release](https://github.com/khaledimadkour/imperia/releases/latest).
+2. Verify the download:
+   ```sh
+   sha256sum -c imperia-v1.0.0-linux-x86_64.tar.gz.sha256
+   ```
+3. Extract the archive and place `iimper` on your `PATH`:
+   ```sh
+   tar -xzf imperia-v1.0.0-linux-x86_64.tar.gz
+   mkdir -p ~/.local/bin
+   mv imperia-v1.0.0-linux-x86_64/iimper ~/.local/bin/
+   ```
+   Make sure `~/.local/bin` is on your `PATH`.
+4. Run a script (the archive includes an `examples/` directory):
+   ```sh
+   iimper examples/basics.impr
+   ```
+
+### Build from source
+
+Requires a recent stable Rust toolchain.
+
+```sh
+git clone https://github.com/khaledimadkour/imperia.git
+cd imperia
+cargo build --release --workspace
+./target/release/iimper iimper/examples/basics.impr
+```
+
+Or install the binary directly with Cargo:
+
+```sh
+cargo install --git https://github.com/khaledimadkour/imperia iimper
+```
+
+### Other platforms
+
+Only Linux x86_64 binaries are provided for now. Windows and macOS users can
+build from source as shown above.
+
 ## A Refined Taste of Imperia
 
 ```imperia

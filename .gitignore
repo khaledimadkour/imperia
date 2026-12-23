@@ -1,3 +1,8 @@
 # Build artifacts
 iimper/target/
 target/
+
+# Release packaging outputs
+dist/
+imperia-v*.tar.gz
+imperia-v*.tar.gz.sha256
