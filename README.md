@@ -23,17 +23,17 @@ Prebuilt binaries are available on the
 
 ### Linux (x86_64)
 
-1. Download `imperia-v1.1.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+1. Download `imperia-v1.2.0-linux-x86_64.tar.gz` and its `.sha256` file from the
    [latest release](https://github.com/khaledimadkour/imperia/releases/latest).
 2. Verify the download:
    ```sh
-   sha256sum -c imperia-v1.1.0-linux-x86_64.tar.gz.sha256
+   sha256sum -c imperia-v1.2.0-linux-x86_64.tar.gz.sha256
    ```
 3. Extract the archive and place `iimper` on your `PATH`:
    ```sh
-   tar -xzf imperia-v1.1.0-linux-x86_64.tar.gz
+   tar -xzf imperia-v1.2.0-linux-x86_64.tar.gz
    mkdir -p ~/.local/bin
-   mv imperia-v1.1.0-linux-x86_64/iimper ~/.local/bin/
+   mv imperia-v1.2.0-linux-x86_64/iimper ~/.local/bin/
    ```
    Make sure `~/.local/bin` is on your `PATH`.
 4. Run a script (the archive includes an `examples/` directory):
