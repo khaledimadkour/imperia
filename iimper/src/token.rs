@@ -183,6 +183,7 @@ pub enum Object {
     Boolean(bool),
     Array(Rc<RefCell<Vec<Object>>>),
     Tuple(Rc<RefCell<Vec<Object>>>),
+    Map(Rc<RefCell<Vec<(Object, Object)>>>),
     Callable(CallableObject),
     Instance(Box<NativeInstance>),
     EnumType(Rc<EnumDef>),
@@ -202,6 +203,16 @@ impl PartialEq for Object {
             (Self::Boolean(left), Self::Boolean(right)) => left == right,
             (Self::Array(left), Self::Array(right)) => *left.borrow() == *right.borrow(),
             (Self::Tuple(left), Self::Tuple(right)) => *left.borrow() == *right.borrow(),
+            (Self::Map(left), Self::Map(right)) => {
+                let left = left.borrow();
+                let right = right.borrow();
+                left.len() == right.len()
+                    && left.iter().all(|(left_key, left_value)| {
+                        right.iter().any(|(right_key, right_value)| {
+                            left_key == right_key && left_value == right_value
+                        })
+                    })
+            }
             (Self::Callable(_), Self::Callable(_)) => false,
             (Self::Instance(left), Self::Instance(right)) => left == right,
             (Self::EnumType(left), Self::EnumType(right)) => left == right,
@@ -258,6 +269,16 @@ impl std::fmt::Display for Object {
                     write!(f, ",")?;
                 }
                 write!(f, ")")
+            }
+            Object::Map(entries) => {
+                write!(f, "{{")?;
+                for (index, (key, value)) in entries.borrow().iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}: {}", key, value)?;
+                }
+                write!(f, "}}")
             }
             Object::Callable(c) => write!(f, "{:?}", c),
             Object::Instance(i) => write!(f, "{:?}", i),
@@ -317,6 +338,14 @@ impl From<()> for Object {
 impl Object {
     pub fn array(elements: Vec<Object>) -> Self {
         Object::Array(Rc::new(RefCell::new(elements)))
+    }
+
+    pub fn map() -> Self {
+        Object::Map(Rc::new(RefCell::new(Vec::new())))
+    }
+
+    pub fn map_entries(entries: Vec<(Object, Object)>) -> Self {
+        Object::Map(Rc::new(RefCell::new(entries)))
     }
 
     fn cast_failed(token: &Token, target: &str) -> ExecOutcome {
@@ -511,6 +540,31 @@ impl Object {
                 )),
             },
             DataType::Named(_, path, args) => {
+                if path.segments.len() == 1
+                    && path.segments[0].lexeme() == "Map"
+                {
+                    if args.len() != 2 {
+                        return Err(Interpreter::type_error_at(
+                            token,
+                            "Map cast expects two type arguments.",
+                        ));
+                    }
+                    let Object::Map(entries) = value else {
+                        return Err(Interpreter::type_error_at(
+                            token,
+                            "Cannot cast value to Map.",
+                        ));
+                    };
+                    let entries = entries.borrow().clone();
+                    let mut converted = Vec::with_capacity(entries.len());
+                    for (key, entry_value) in entries {
+                        let key = Self::cast_inner(key, &args[0], token, context, seen)?;
+                        let entry_value =
+                            Self::cast_inner(entry_value, &args[1], token, context, seen)?;
+                        converted.push((key, entry_value));
+                    }
+                    return Ok(Object::map_entries(converted));
+                }
                 if let Some(last) = path.segments.last() {
                     let name = last.lexeme().to_owned();
                     if let Some((params, target)) = context.alias(&name) {
@@ -661,6 +715,7 @@ impl Object {
             Object::Boolean(_) => "Bool".to_string(),
             Object::Array(_) => "Array".to_string(),
             Object::Tuple(_) => "Tuple".to_string(),
+            Object::Map(_) => "Map".to_string(),
             Object::Callable(_) => "Function".to_string(),
             Object::Instance(instance) => instance.class.name.clone(),
             Object::EnumType(definition) => definition.name.clone(),

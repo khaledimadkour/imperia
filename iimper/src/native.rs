@@ -43,6 +43,7 @@ fn type_name(object: &Object) -> &'static str {
         Object::Boolean(_) => "Bool",
         Object::Array(_) => "Array",
         Object::Tuple(_) => "Tuple",
+        Object::Map(_) => "Map",
         Object::Callable(_) => "Function",
         Object::Instance(_) => "Instance",
         Object::EnumType(_) => "Enum",

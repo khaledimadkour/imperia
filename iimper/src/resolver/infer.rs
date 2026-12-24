@@ -19,6 +19,75 @@ impl<'a> Resolver<'a> {
             .unwrap_or_default()
     }
 
+    fn builtin_method_type(object_ty: &Ty, name: &str) -> Option<(Vec<Ty>, Ty, Purity)> {
+        match object_ty {
+            Ty::Str => {
+                let (params, ret) = match name {
+                    "len" => (vec![], Ty::Int),
+                    "is_empty" => (vec![], Ty::Bool),
+                    "trim" | "trim_start" | "trim_end" | "upper" | "lower" => (vec![], Ty::Str),
+                    "contains" | "starts_with" | "ends_with" => (vec![Ty::Str], Ty::Bool),
+                    "replace" => (vec![Ty::Str, Ty::Str], Ty::Str),
+                    "split" => (vec![Ty::Str], Ty::Array(Box::new(Ty::Str))),
+                    "index_of" => (vec![Ty::Str], Ty::Int),
+                    "repeat" => (vec![Ty::Int], Ty::Str),
+                    "chars" => (vec![], Ty::Array(Box::new(Ty::Char))),
+                    _ => return None,
+                };
+                Some((params, ret, Purity::Pure))
+            }
+            Ty::Array(inner) => {
+                let element = (**inner).clone();
+                let (params, ret, purity) = match name {
+                    "len" => (vec![], Ty::Int, Purity::Pure),
+                    "is_empty" => (vec![], Ty::Bool, Purity::Pure),
+                    "push" => (vec![element], Ty::Void, Purity::Impure),
+                    "pop" => (vec![], element, Purity::Impure),
+                    "contains" => (vec![element], Ty::Bool, Purity::Pure),
+                    "index_of" => (vec![element], Ty::Int, Purity::Pure),
+                    "join" => (vec![Ty::Str], Ty::Str, Purity::Pure),
+                    "reverse" => (vec![], Ty::Void, Purity::Impure),
+                    "remove" => (vec![Ty::Int], element, Purity::Impure),
+                    "clear" => (vec![], Ty::Void, Purity::Impure),
+                    _ => return None,
+                };
+                Some((params, ret, purity))
+            }
+            Ty::Tuple(_) => {
+                let ret = match name {
+                    "len" => Ty::Int,
+                    "is_empty" => Ty::Bool,
+                    _ => return None,
+                };
+                Some((vec![], ret, Purity::Pure))
+            }
+            Ty::Map(key, value) => {
+                let key = (**key).clone();
+                let value = (**value).clone();
+                let (params, ret, purity) = match name {
+                    "len" => (vec![], Ty::Int, Purity::Pure),
+                    "is_empty" => (vec![], Ty::Bool, Purity::Pure),
+                    "set" => (vec![key, value], Ty::Void, Purity::Impure),
+                    "get" => (vec![key], value, Purity::Pure),
+                    "get_or" => (vec![key.clone(), value.clone()], value, Purity::Pure),
+                    "contains_key" => (vec![key], Ty::Bool, Purity::Pure),
+                    "remove" => (vec![key], value, Purity::Impure),
+                    "keys" => (vec![], Ty::Array(Box::new(key)), Purity::Pure),
+                    "values" => (vec![], Ty::Array(Box::new(value)), Purity::Pure),
+                    "entries" => (
+                        vec![],
+                        Ty::Array(Box::new(Ty::Tuple(vec![key, value]))),
+                        Purity::Pure,
+                    ),
+                    "clear" => (vec![], Ty::Void, Purity::Impure),
+                    _ => return None,
+                };
+                Some((params, ret, purity))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn member_access(&mut self, object_ty: &Ty, name: &Token) -> MemberAccess {
         match object_ty {
             Ty::Unknown => MemberAccess {
@@ -26,6 +95,43 @@ impl<'a> Resolver<'a> {
                 is_field: true,
                 dynamic: true,
             },
+            Ty::Str | Ty::Array(_) | Ty::Tuple(_) | Ty::Map(_, _) => {
+                if let Some((params, ret, purity)) =
+                    Self::builtin_method_type(object_ty, name.lexeme())
+                {
+                    MemberAccess {
+                        ty: Ty::Func(FuncTy {
+                            generics: vec![],
+                            params,
+                            ret: Box::new(ret),
+                            purity,
+                        }),
+                        is_field: false,
+                        dynamic: false,
+                    }
+                } else {
+                    let kind = match object_ty {
+                        Ty::Str => "Str",
+                        Ty::Array(_) => "Array",
+                        Ty::Tuple(_) => "Tuple",
+                        Ty::Map(_, _) => "Map",
+                        _ => unreachable!(),
+                    };
+                    self.error(
+                        name,
+                        format!(
+                            "Undefined property '{}' on type '{}'.",
+                            name.lexeme(),
+                            kind
+                        ),
+                    );
+                    MemberAccess {
+                        ty: Ty::Unknown,
+                        is_field: false,
+                        dynamic: false,
+                    }
+                }
+            }
             Ty::Type(type_name, args) => {
                 let Some(info) = self.types.get(type_name).cloned() else {
                     self.error(name, format!("Undefined type '{}'.", type_name));
@@ -294,6 +400,12 @@ impl<'a> Resolver<'a> {
                     for (p, a) in pattern_items.iter().zip(actual_items.iter()) {
                         Self::infer_from(p, a, allowed, map);
                     }
+                }
+            }
+            Ty::Map(pattern_key, pattern_value) => {
+                if let Ty::Map(actual_key, actual_value) = actual {
+                    Self::infer_from(pattern_key, actual_key, allowed, map);
+                    Self::infer_from(pattern_value, actual_value, allowed, map);
                 }
             }
             Ty::Func(pattern_func) => {
@@ -675,6 +787,10 @@ impl<'a> Resolver<'a> {
                         .zip(to_items.iter())
                         .all(|(f, t)| self.cast_possible(f, t))
             }
+            (Ty::Map(from_key, from_value), Ty::Map(to_key, to_value)) => {
+                self.cast_possible(from_key, to_key)
+                    && self.cast_possible(from_value, to_value)
+            }
             (Ty::Func(from_func), Ty::Func(to_func)) => {
                 from_func.params.len() == to_func.params.len()
             }
@@ -838,6 +954,10 @@ impl<'a> Resolver<'a> {
                     Self::collect_generic_names(item, names);
                 }
             }
+            Ty::Map(key, value) => {
+                Self::collect_generic_names(key, names);
+                Self::collect_generic_names(value, names);
+            }
             Ty::Named(_, args) => {
                 for arg in args {
                     Self::collect_generic_names(arg, names);
@@ -860,6 +980,24 @@ impl<'a> Resolver<'a> {
         arguments: &[Rc<Expression>],
         token: &Token,
     ) -> Ty {
+        if type_name == "Map" {
+            for argument in arguments {
+                self.check_expr(argument);
+            }
+            if !arguments.is_empty() {
+                self.error(
+                    token,
+                    format!(
+                        "Expected 0 argument(s) for 'Map' but got {}.",
+                        arguments.len()
+                    ),
+                );
+            }
+            return match self.inference_hint.take() {
+                Some(Ty::Map(key, value)) => Ty::Map(key, value),
+                _ => Ty::Map(Box::new(Ty::Unknown), Box::new(Ty::Unknown)),
+            };
+        }
         let Some(info) = self.types.get(type_name).cloned() else {
             for argument in arguments {
                 self.check_expr(argument);

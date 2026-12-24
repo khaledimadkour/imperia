@@ -35,6 +35,7 @@ enum Ty {
     Unknown,
     Array(Box<Ty>),
     Tuple(Vec<Ty>),
+    Map(Box<Ty>, Box<Ty>),
     Func(FuncTy),
     Named(String, Vec<Ty>),
     Generic(String),
@@ -816,6 +817,9 @@ impl<'a> Resolver<'a> {
                 name.to_string(),
                 vec![Ty::Unknown; info.generics.len()],
             ));
+        }
+        if name == "Map" {
+            return Some(Ty::Type("Map".to_string(), vec![]));
         }
         None
     }

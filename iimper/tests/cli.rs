@@ -17,6 +17,14 @@ fn script_path(name: &str) -> PathBuf {
     dir.join(name)
 }
 
+fn run_source(name: &str, source: &str) -> Output {
+    let path = script_path(name);
+    fs::write(&path, source).unwrap();
+    let output = run(&[path.to_str().unwrap()]);
+    let _ = fs::remove_file(&path);
+    output
+}
+
 #[test]
 fn help_flags_print_usage() {
     for flag in ["-h", "--help"] {
@@ -132,4 +140,95 @@ Func main(): Void {
         String::from_utf8(output.stdout).unwrap(),
         "6\n(6, medium)\n7\n6\n3\nColor.Custom(7, x)\nsmall\nmedium\nbig\n[1, 2, 3]\n"
     );
+}
+
+#[test]
+fn stdlib_methods_are_type_checked() {
+    let cases = [
+        (
+            "stdlib_pure.impr",
+            "Program stdlib_pure;\nPure Func mutate(items: [Int]): Int {\n    items.push(1);\n    Return items.len();\n}\nFunc main(): Void { Proclaim mutate([1]); }\n",
+            "Pure function cannot call 'push' because it is not Pure.",
+        ),
+        (
+            "stdlib_args.impr",
+            "Program stdlib_args;\nFunc main(): Void { Proclaim \"abc\".contains(1); }\n",
+            "Argument 1 of 'contains' expects type 'Str' but got 'Int'.",
+        ),
+        (
+            "stdlib_arity.impr",
+            "Program stdlib_arity;\nFunc main(): Void { Proclaim \"abc\".split(); }\n",
+            "Expected 1 argument(s) for 'split' but got 0.",
+        ),
+        (
+            "stdlib_property.impr",
+            "Program stdlib_property;\nFunc main(): Void { Proclaim \"abc\".missing(); }\n",
+            "Undefined property 'missing' on type 'Str'.",
+        ),
+        (
+            "stdlib_map_generics.impr",
+            "Program stdlib_map_generics;\nFunc main(): Void { Let m: Map<Str> = Map(); }\n",
+            "Type 'Map' expects 2 type argument(s) but got 1.",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let output = run_source(name, source);
+        assert_eq!(
+            output.status.code(),
+            Some(65),
+            "case: {name}, stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(expected),
+            "case: {name}, stderr: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn map_and_collection_runtime_errors_use_runtime_exit_code() {
+    let cases = [
+        (
+            "map_missing_get.impr",
+            "Program map_missing_get;\nFunc main(): Void {\n    Let m: Map<Str, Int> = Map();\n    Proclaim m.get(\"missing\");\n}\n",
+            "Key 'missing' not found in map.",
+        ),
+        (
+            "map_missing_remove.impr",
+            "Program map_missing_remove;\nFunc main(): Void {\n    Let m: Map<Str, Int> = Map();\n    Proclaim m.remove(\"missing\");\n}\n",
+            "Key 'missing' not found in map.",
+        ),
+        (
+            "array_empty_pop.impr",
+            "Program array_empty_pop;\nFunc main(): Void {\n    Let values: [Int] = [];\n    Proclaim values.pop();\n}\n",
+            "Cannot pop from an empty array.",
+        ),
+        (
+            "str_negative_repeat.impr",
+            "Program str_negative_repeat;\nFunc main(): Void { Proclaim \"x\".repeat(-1); }\n",
+            "Repeat count cannot be negative.",
+        ),
+        (
+            "map_for_loop.impr",
+            "Program map_for_loop;\nFunc main(): Void {\n    Let m: Map<Str, Int> = Map();\n    For entry In m { Proclaim entry; }\n}\n",
+            "Cannot iterate over value of type 'Map<Str, Int>'.",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let output = run_source(name, source);
+        let expected_code = if name == "map_for_loop.impr" { 65 } else { 70 };
+        assert_eq!(
+            output.status.code(),
+            Some(expected_code),
+            "case: {name}, stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(expected),
+            "case: {name}, stderr: {stderr}"
+        );
+    }
 }

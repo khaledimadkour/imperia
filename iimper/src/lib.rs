@@ -20,6 +20,7 @@ mod pattern;
 mod program;
 mod resolver;
 mod statement;
+mod stdlib;
 mod token;
 mod token_type;
 

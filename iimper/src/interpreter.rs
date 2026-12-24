@@ -429,12 +429,18 @@ impl Interpreter {
         if let Some(value) = self.resolve_pending_const(name, None)? {
             return Ok(value);
         }
-        self.environment
-            .get_symbol(variable.symbol)
+        if let Some(value) = self.environment.get_symbol(variable.symbol)
             .or_else(|| self.globals.get_symbol(variable.symbol))
-            .ok_or_else(|| {
-                Self::runtime_error(name, format!("Undefined variable '{}'.", name.lexeme()))
-            })
+        {
+            return Ok(value);
+        }
+        if name.lexeme() == "Map" {
+            return Ok(crate::stdlib::map_constructor());
+        }
+        Err(Self::runtime_error(
+            name,
+            format!("Undefined variable '{}'.", name.lexeme()),
+        ))
     }
 
     fn define_declared(&mut self, slot: Option<usize>, token: &Token, value: Object) {
@@ -619,10 +625,25 @@ impl Interpreter {
                     ))
                 }
             }
-            _ => Err(Self::runtime_error(
-                name,
-                "Only instances and enums have properties.",
-            )),
+            other => {
+                if let Some(method) = crate::stdlib::bind_method(other.clone(), name) {
+                    return Ok(method);
+                }
+                if let Some(kind) = crate::stdlib::receiver_kind(&other) {
+                    return Err(Self::runtime_error(
+                        name,
+                        format!(
+                            "Undefined property '{}' on type '{}'.",
+                            name.lexeme(),
+                            kind
+                        ),
+                    ));
+                }
+                Err(Self::runtime_error(
+                    name,
+                    "Only instances and enums have properties.",
+                ))
+            }
         }
     }
 

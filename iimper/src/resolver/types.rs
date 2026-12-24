@@ -8,6 +8,10 @@ impl<'a> Resolver<'a> {
             Ty::Tuple(elements) => {
                 Ty::Tuple(elements.iter().map(|t| Self::subst_ty(t, map)).collect())
             }
+            Ty::Map(key, value) => Ty::Map(
+                Box::new(Self::subst_ty(key, map)),
+                Box::new(Self::subst_ty(value, map)),
+            ),
             Ty::Func(func) => Ty::Func(FuncTy {
                 generics: func.generics.clone(),
                 params: func.params.iter().map(|t| Self::subst_ty(t, map)).collect(),
@@ -53,6 +57,9 @@ impl<'a> Resolver<'a> {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Ty::Map(key, value) => {
+                format!("Map<{}, {}>", Self::format_ty(key), Self::format_ty(value))
+            }
             Ty::Func(func) => format!(
                 "Func({})",
                 func.params
@@ -162,6 +169,11 @@ impl<'a> Resolver<'a> {
                     .iter()
                     .map(|arg| self.resolve_datatype_value(arg, generics, alias_seen))
                     .collect();
+                if path.segments.len() == 1 && key == "Map" {
+                    let key_ty = resolved_args.first().cloned().unwrap_or(Ty::Unknown);
+                    let value_ty = resolved_args.get(1).cloned().unwrap_or(Ty::Unknown);
+                    return Ty::Map(Box::new(key_ty), Box::new(value_ty));
+                }
                 if let Some(alias) = self.aliases.get(&key) {
                     if !alias_seen.insert(key.clone()) {
                         return Ty::Unknown;
@@ -264,6 +276,12 @@ impl<'a> Resolver<'a> {
                         .iter()
                         .zip(actual_items.iter())
                         .all(|(e, a)| self.assignable(e, a))
+            }
+            (Ty::Map(expected_key, expected_value), Ty::Map(actual_key, actual_value)) => {
+                self.assignable(expected_key, actual_key)
+                    && self.assignable(actual_key, expected_key)
+                    && self.assignable(expected_value, actual_value)
+                    && self.assignable(actual_value, expected_value)
             }
             (Ty::Func(expected_func), Ty::Func(actual_func)) => {
                 expected_func.params.len() == actual_func.params.len()
@@ -385,15 +403,29 @@ impl<'a> Resolver<'a> {
                 {
                     return ty.clone();
                 }
+                let converted_args: Vec<Ty> = args
+                    .iter()
+                    .map(|arg| self.ty_from_datatype(arg, generics, alias_stack))
+                    .collect();
+                if path.segments.len() == 1 && key == "Map" {
+                    if converted_args.len() != 2 {
+                        self.error(
+                            token,
+                            format!(
+                                "Type 'Map' expects 2 type argument(s) but got {}.",
+                                converted_args.len()
+                            ),
+                        );
+                    }
+                    let key_ty = converted_args.first().cloned().unwrap_or(Ty::Unknown);
+                    let value_ty = converted_args.get(1).cloned().unwrap_or(Ty::Unknown);
+                    return Ty::Map(Box::new(key_ty), Box::new(value_ty));
+                }
                 if let Some(alias) = self.aliases.get(&key).cloned() {
                     if alias_stack.contains(&key) {
                         self.error(token, format!("Cyclic alias '{}'.", key));
                         return Ty::Unknown;
                     }
-                    let converted_args: Vec<Ty> = args
-                        .iter()
-                        .map(|arg| self.ty_from_datatype(arg, generics, alias_stack))
-                        .collect();
                     if converted_args.len() != alias.generics.len() {
                         self.error(
                             token,
@@ -430,10 +462,6 @@ impl<'a> Resolver<'a> {
                     alias_stack.pop();
                     return target;
                 }
-                let converted_args: Vec<Ty> = args
-                    .iter()
-                    .map(|arg| self.ty_from_datatype(arg, generics, alias_stack))
-                    .collect();
                 if let Some(info) = self.types.get(&key).cloned() {
                     if converted_args.len() != info.generics.len() {
                         self.error(

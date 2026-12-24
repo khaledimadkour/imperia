@@ -132,6 +132,68 @@ Enum Flavour {
 }
 ```
 
+## Standard Library
+
+Built-in types expose methods with ordinary method syntax:
+
+```imperia
+Func main(): Void {
+    Let greeting: Str = "  Hello, World  ".trim().lower();
+    Let items: [Int] = [1, 2, 3];
+    items.push(4);
+    Let point = (3, 4);
+    Let scores: Map<Str, Int> = Map();
+    scores.set("Ada", 10);
+    Proclaim greeting;
+    Proclaim items.join("-");
+    Proclaim point.len();
+    Proclaim scores.get("Ada");
+}
+```
+
+Read-only methods are `Pure`; mutating methods are `Impure` and cannot be
+called from a `Pure Func` (this is reported as a compile-time error).
+
+### `Str`
+
+`len(): Int`, `is_empty(): Bool`, `trim(): Str`, `trim_start(): Str`,
+`trim_end(): Str`, `upper(): Str`, `lower(): Str`, `contains(text: Str): Bool`,
+`starts_with(text: Str): Bool`, `ends_with(text: Str): Bool`,
+`replace(from: Str, to: Str): Str`, `split(separator: Str): [Str]`,
+`index_of(text: Str): Int` (character index, or `-1` if absent),
+`repeat(count: Int): Str`, `chars(): [Char]`.
+
+### Arrays `[T]`
+
+`len(): Int`, `is_empty(): Bool`, `contains(value: T): Bool`,
+`index_of(value: T): Int` (`-1` if absent), `join(separator: Str): Str`,
+`push(value: T): Void`, `pop(): T`, `reverse(): Void`,
+`remove(index: Int): T`, `clear(): Void`.
+
+`pop()` on an empty array and out-of-range `remove(index)` are runtime errors.
+
+### Tuples
+
+`len(): Int`, `is_empty(): Bool`.
+
+### Maps `Map<K, V>`
+
+`Map()` constructs an empty map. The type arguments come from the declaration
+or expected return type, for example
+`Let scores: Map<Str, Int> = Map();`.
+
+Methods: `len(): Int`, `is_empty(): Bool`, `get(key: K): V`,
+`get_or(key: K, default: V): V`, `contains_key(key: K): Bool`,
+`keys(): [K]`, `values(): [V]`, `entries(): [(K, V)]`, `set(key: K, value: V): Void`,
+`remove(key: K): V`, `clear(): Void`.
+
+Maps iterate in insertion order and display as `{key: value, ...}`.
+`get` and `remove` raise a runtime error when the key is absent; use
+`contains_key` or `get_or` to handle missing keys. Equality is structural and
+order-insensitive. `Map` values cannot be iterated directly with `For`; iterate
+`keys()`, `values()`, or `entries()` instead. Casts such as
+`map As Map<Str, Str>` convert each key and value.
+
 ## Design Philosophy
  
 - **Clarity over cleverness.** If two forms are equally expressive, prefer the one a reader understands immediately.
@@ -148,7 +210,7 @@ Imperia is in early design and implementation. Here is the roadmap:
 - [x] Parser
 - [x] Type checker
 - [x] Tree-walk interpreter
-- [ ] Standard library
+- [x] Standard library
 - [ ] Compiler
  
 ## License

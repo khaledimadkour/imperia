@@ -1,0 +1,70 @@
+Program stdlib;
+
+Pure Func shout(text: Str): Str {
+    Return text.trim().upper();
+}
+
+Pure Func count(items: [Int]): Int {
+    Return items.len();
+}
+
+Pure Func knows(scores: Map<Str, Int>, name: Str): Bool {
+    Return scores.contains_key(name);
+}
+
+Func main(): Void {
+    Let title: Str = "  Imperia, the elegant language  ";
+    Proclaim shout(title);
+    Proclaim "a-b-c".replace("-", " + ");
+    Proclaim "one,two,three".split(",");
+    Proclaim "mississippi".index_of("ss");
+    Proclaim "mississippi".index_of("zz");
+    Proclaim "go ".repeat(3).trim();
+    Proclaim "héllo".chars();
+    Proclaim "".is_empty();
+
+    Let numbers: [Int] = [3, 1, 2];
+    numbers.push(4);
+    Proclaim count(numbers);
+    Proclaim numbers.contains(2);
+    Proclaim numbers.index_of(9);
+    Proclaim numbers.join("-");
+    numbers.reverse();
+    Proclaim numbers;
+    Proclaim numbers.pop();
+    Proclaim numbers.remove(0);
+    Proclaim numbers;
+    numbers.clear();
+    Proclaim numbers.is_empty();
+
+    Let pair: (Int, Str) = (7, "seven");
+    Proclaim pair;
+    Proclaim pair.len();
+    Proclaim pair.is_empty();
+
+    Let scores: Map<Str, Int> = Map();
+    scores.set("ada", 10);
+    scores.set("grace", 20);
+    scores.set("linus", 30);
+    scores.set("ada", 15);
+    Proclaim scores;
+    Proclaim scores.len();
+    Proclaim scores.get("ada");
+    Proclaim scores.get_or("unknown", -1);
+    Proclaim knows(scores, "grace");
+    Proclaim scores.keys();
+    Proclaim scores.values();
+    For entry In scores.entries() {
+        Proclaim entry;
+    }
+    Proclaim scores.remove("grace");
+    Proclaim scores;
+    Let reordered: Map<Str, Int> = Map();
+    reordered.set("linus", 30);
+    reordered.set("ada", 15);
+    Proclaim scores == reordered;
+    Let labels: Map<Str, Str> = scores As Map<Str, Str>;
+    Proclaim labels;
+    scores.clear();
+    Proclaim scores.is_empty();
+}
