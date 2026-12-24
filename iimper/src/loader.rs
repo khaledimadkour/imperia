@@ -2,17 +2,28 @@ pub mod plugin_abi {
     //! Version 1 ABI for trusted, in-process native modules.
     //!
     //! The ABI uses fixed-layout records, byte slices, opaque handles, and
-    //! function pointers. Pointers and handles are valid only during the
-    //! synchronous callback where they are supplied. Plugins run with host
-    //! process privileges and are not sandboxed. Rust plugins should use
-    //! `C-unwind` callbacks so the host can catch panics; foreign exceptions
-    //! must be caught inside the plugin.
+    //! function pointers. Pointers to borrowed byte slices and ABI values are
+    //! valid only during the callback where they are supplied. Handles are
+    //! owned by the host and remain valid across calls of the same plugin
+    //! until released (or until the plugin/session is dropped). Plugins run
+    //! with host process privileges and are not sandboxed. Rust plugins should
+    //! use `C-unwind` callbacks so the host can catch panics; foreign
+    //! exceptions must be caught inside the plugin.
     //!
     //! Export `imperia_plugin_v1` returning a static [`PluginDescriptor`].
     //! Its registration callback adds functions to one root module. A
     //! `Value` parameter accepts any Imperia value; non-scalars cross the ABI
-    //! as temporary handles. `Foreign` values are the supported way to keep
+    //! as handles. `Foreign` values are the supported way to keep
     //! plugin-owned resources in Imperia.
+    //!
+    //! ABI v1 is additive: new fields are appended to [`HostApi`] and
+    //! [`PluginDescriptor`] without moving existing fields. Producers must
+    //! set `struct_size` to the size of their record, and consumers must
+    //! reject records smaller than the base v1 layout while only reading
+    //! appended fields when `struct_size` covers them. [`ABI_VERSION`] changes
+    //! only for breaking layout or semantic changes. Callers may use
+    //! [`PLUGIN_DESCRIPTOR_V1_SIZE`] and [`HOST_API_V1_SIZE`] for version-1
+    //! layout checks.
 
     use std::ffi::c_void;
 
@@ -47,7 +58,7 @@ pub mod plugin_abi {
         pub len: usize,
     }
 
-    /// A scalar value or a callback-scoped opaque host handle.
+    /// A scalar value or an opaque host handle.
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
     pub struct AbiValue {
@@ -123,6 +134,11 @@ pub mod plugin_abi {
     pub type ReportError =
         unsafe extern "C-unwind" fn(context: *mut c_void, message: AbiSlice) -> i32;
 
+    /// Releases a persistent host handle. Releasing an unknown or already
+    /// released handle returns a non-zero status.
+    pub type ReleaseHandle =
+        unsafe extern "C-unwind" fn(context: *mut c_void, handle: u64) -> i32;
+
     /// Symbol indices belong to the current interpreter and are not persistent IDs.
     pub type Intern =
         unsafe extern "C-unwind" fn(context: *mut c_void, text: AbiSlice, symbol: *mut u32) -> i32;
@@ -137,6 +153,9 @@ pub mod plugin_abi {
         pub foreign_pointer: Option<ForeignPointer>,
         pub report_error: Option<ReportError>,
         pub intern: Option<Intern>,
+        /// Appended in a compatible v1 extension. Check `struct_size` before
+        /// reading this field from a host compiled by an older version.
+        pub release_handle: Option<ReleaseHandle>,
     }
 
     pub type PluginRegister =
@@ -152,10 +171,43 @@ pub mod plugin_abi {
 
     /// Export `imperia_plugin_v1` with this signature from a shared library.
     pub type PluginEntry = unsafe extern "C-unwind" fn() -> *const PluginDescriptor;
+
+    /// Size of the original, unextended v1 host API record. Plugins should
+    /// reject hosts whose `struct_size` is smaller than this.
+    pub const HOST_API_V1_SIZE: usize =
+        std::mem::offset_of!(HostApi, intern) + std::mem::size_of::<Option<Intern>>();
+
+    /// Size of the original, unextended v1 plugin descriptor. Hosts accept
+    /// descriptors at least this large for `ABI_VERSION == 1`.
+    pub const PLUGIN_DESCRIPTOR_V1_SIZE: usize =
+        std::mem::offset_of!(PluginDescriptor, register)
+            + std::mem::size_of::<Option<PluginRegister>>();
+
+    impl HostApi {
+        /// Reports whether the host supplied at least the v1 base fields.
+        pub fn has_v1_layout(&self) -> bool {
+            self.abi_version == ABI_VERSION && self.struct_size as usize >= HOST_API_V1_SIZE
+        }
+
+        /// Reports whether an appended field at `offset` is present in the
+        /// host's `struct_size`.
+        pub fn has_field_at(&self, offset: usize, size: usize) -> bool {
+            self.struct_size as usize >= offset.saturating_add(size)
+        }
+    }
+
+    impl PluginDescriptor {
+        /// Reports whether this descriptor supplies at least the v1 layout.
+        pub fn has_v1_layout(&self) -> bool {
+            self.abi_version == ABI_VERSION
+                && self.struct_size as usize >= PLUGIN_DESCRIPTOR_V1_SIZE
+        }
+    }
 }
 
 use std::{
-    collections::HashSet,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
@@ -168,10 +220,10 @@ use ordered_float::OrderedFloat;
 
 use crate::{
     datatype::{DataType, PrimitiveDataType},
-    error::ExecOutcome,
+    error::{Diagnostic, ExecOutcome},
     interner::SharedInterner,
     interpreter::Interpreter,
-    native::Module,
+    native::{Module, NativeCallError},
     plugin_abi::{
         AbiSlice, AbiValue, HostApi, PluginDescriptor, PluginEntry, PluginFunction, value_tag,
     },
@@ -182,6 +234,7 @@ use crate::{
 const MAX_ABI_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ABI_ITEMS: usize = 4096;
 const MAX_PARAMETERS: usize = 128;
+const MAX_PERSISTENT_HANDLES: usize = 1 << 20;
 const ABI_ENTRY_SYMBOL: &[u8] = b"imperia_plugin_v1\0";
 
 pub(crate) type LibraryHandle = Rc<Library>;
@@ -191,17 +244,121 @@ pub(crate) struct LoadedPlugin {
     pub(crate) library: LibraryHandle,
 }
 
+type HostHandles = Rc<RefCell<HostHandleTable>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct HandleIdentity {
+    kind: u8,
+    pointer: usize,
+}
+
+struct HostHandleEntry {
+    value: Object,
+    identity: Option<HandleIdentity>,
+}
+
+#[derive(Default)]
+struct HostHandleTable {
+    entries: Vec<Option<HostHandleEntry>>,
+    identities: HashMap<HandleIdentity, u64>,
+    free: Vec<usize>,
+}
+
+impl HostHandleTable {
+    fn insert(&mut self, value: Object) -> Result<u64, String> {
+        let identity = object_identity(&value);
+        if let Some(identity) = identity
+            && let Some(handle) = self.identities.get(&identity).copied()
+        {
+            if self.get(handle).is_some() {
+                return Ok(handle);
+            }
+            self.identities.remove(&identity);
+        }
+        let index = if let Some(index) = self.free.pop() {
+            index
+        } else {
+            if self.entries.len() >= MAX_PERSISTENT_HANDLES {
+                return Err("Native plugin host handle table overflowed.".to_string());
+            }
+            self.entries.push(None);
+            self.entries.len() - 1
+        };
+        let handle = u64::try_from(index + 1)
+            .map_err(|_| "Native plugin handle table overflowed.".to_string())?;
+        self.entries[index] = Some(HostHandleEntry { value, identity });
+        if let Some(identity) = identity {
+            self.identities.insert(identity, handle);
+        }
+        Ok(handle)
+    }
+
+    fn get(&self, handle: u64) -> Option<&Object> {
+        let index = usize::try_from(handle).ok()?.checked_sub(1)?;
+        self.entries.get(index)?.as_ref().map(|entry| &entry.value)
+    }
+
+    fn release(&mut self, handle: u64) -> Result<(), String> {
+        let index = usize::try_from(handle)
+            .ok()
+            .and_then(|handle| handle.checked_sub(1))
+            .ok_or_else(|| "release_handle received an invalid host handle.".to_string())?;
+        let entry = self
+            .entries
+            .get_mut(index)
+            .and_then(Option::take)
+            .ok_or_else(|| {
+                "release_handle received an unknown or released host handle.".to_string()
+            })?;
+        if let Some(identity) = entry.identity
+            && self.identities.get(&identity) == Some(&handle)
+        {
+            self.identities.remove(&identity);
+        }
+        self.free.push(index);
+        Ok(())
+    }
+}
+
+fn object_identity(value: &Object) -> Option<HandleIdentity> {
+    let (kind, pointer) = match value {
+        Object::Foreign(value) => (1, value.identity()),
+        Object::Callable(value) => (2, value.identity()),
+        Object::Array(value) => (3, Rc::as_ptr(value) as *const () as usize),
+        Object::Tuple(value) => (4, Rc::as_ptr(value) as *const () as usize),
+        Object::Map(value) => (5, Rc::as_ptr(value) as *const () as usize),
+        Object::EnumType(value) => (6, Rc::as_ptr(value) as *const () as usize),
+        Object::EnumValue(value) => (7, Rc::as_ptr(value) as *const () as usize),
+        _ => return None,
+    };
+    Some(HandleIdentity { kind, pointer })
+}
+
+fn new_handle_table() -> HostHandles {
+    Rc::new(RefCell::new(HostHandleTable::default()))
+}
+
 struct RegistrationContext {
     module: Module,
     registered_functions: HashSet<String>,
+    handles: HostHandles,
     error: Option<String>,
 }
 
 struct PluginCallContext {
     interpreter: *mut Interpreter,
-    handles: Vec<Object>,
+    handles: HostHandles,
     string_buffers: Vec<Vec<u8>>,
     error: Option<String>,
+    diagnostic: Option<Diagnostic>,
+}
+
+/// Describes why plugin discovery rejected a candidate library. When the
+/// descriptor's name could still be read, `name` lets callers attach the
+/// error to the module the script tried to invoke.
+pub(crate) struct ProbeError {
+    pub(crate) name: Option<String>,
+    pub(crate) message: String,
 }
 
 #[derive(Clone, Copy)]
@@ -225,6 +382,7 @@ static HOST_API: HostApi = HostApi {
     foreign_pointer: Some(host_foreign_pointer),
     report_error: Some(host_report_error),
     intern: Some(host_intern),
+    release_handle: Some(host_release_handle),
 };
 
 struct PluginForeignHandle {
@@ -242,6 +400,48 @@ impl Drop for PluginForeignHandle {
             eprintln!("native plugin foreign-value destructor panicked");
         }
     }
+}
+
+/// Reads a plugin descriptor without invoking its registration callback.
+/// Used by lazy discovery to match a library to the module a script invoked.
+pub(crate) fn probe(path: &Path) -> Result<String, ProbeError> {
+    let bare_error = |message: String| ProbeError {
+        name: None,
+        message,
+    };
+    let library = unsafe { Library::new(path) }.map_err(|error| {
+        bare_error(format!(
+            "Cannot load native plugin '{}': {error}",
+            path.display()
+        ))
+    })?;
+    let entry = unsafe { library.get::<PluginEntry>(ABI_ENTRY_SYMBOL) }.map_err(|error| {
+        bare_error(format!(
+            "Plugin '{}' has no v1 entry point: {error}",
+            path.display()
+        ))
+    })?;
+    let descriptor_ptr = catch_unwind(AssertUnwindSafe(|| unsafe { entry() }))
+        .map_err(|_| bare_error("Native plugin entry point panicked.".to_string()))?;
+    if descriptor_ptr.is_null() {
+        return Err(bare_error(
+            "Native plugin returned a null descriptor.".to_string(),
+        ));
+    }
+    let descriptor = unsafe { &*descriptor_ptr };
+    // Do not read fields beyond the base layout until the record size and
+    // ABI version have been validated.
+    if let Err(message) = validate_descriptor(descriptor) {
+        return Err(ProbeError { name: None, message });
+    }
+    let name = copy_abi_string(descriptor.name)
+        .ok()
+        .filter(|name| !name.trim().is_empty() && !name.contains('.'));
+    let name = name.ok_or_else(|| ProbeError {
+        name: None,
+        message: "Native plugin name must be non-empty and contain no dots.".to_string(),
+    })?;
+    Ok(name)
 }
 
 pub(crate) fn load(path: &Path, interner: SharedInterner) -> Result<LoadedPlugin, String> {
@@ -270,6 +470,7 @@ pub(crate) fn load(path: &Path, interner: SharedInterner) -> Result<LoadedPlugin
     let mut registration = RegistrationContext {
         module: Module::new(&name),
         registered_functions: HashSet::new(),
+        handles: new_handle_table(),
         error: None,
     };
     let mut context = HostContext {
@@ -301,7 +502,7 @@ fn validate_descriptor(descriptor: &PluginDescriptor) -> Result<(), String> {
             plugin_abi::ABI_VERSION
         ));
     }
-    if (descriptor.struct_size as usize) < std::mem::size_of::<PluginDescriptor>() {
+    if (descriptor.struct_size as usize) < plugin_abi::PLUGIN_DESCRIPTOR_V1_SIZE {
         return Err("Native plugin descriptor is smaller than the v1 descriptor.".to_string());
     }
     Ok(())
@@ -329,43 +530,50 @@ fn type_datatype(tag: u32) -> Result<DataType, String> {
     ))
 }
 
-fn invoke_plugin_function(
-    interpreter: &mut Interpreter,
+struct PluginFunctionBinding {
     library: LibraryHandle,
+    handles: HostHandles,
     function: PluginFunction,
     user_data: *mut c_void,
     parameter_types: Vec<u32>,
     return_type: u32,
+}
+
+fn invoke_plugin_function(
+    interpreter: &mut Interpreter,
+    binding: &PluginFunctionBinding,
     arguments: Vec<Object>,
-) -> Result<Object, String> {
-    if arguments.len() != parameter_types.len() {
+) -> Result<Object, NativeCallError> {
+    if arguments.len() != binding.parameter_types.len() {
         return Err(format!(
             "Native plugin expected {} argument(s), got {}.",
-            parameter_types.len(),
+            binding.parameter_types.len(),
             arguments.len()
-        ));
+        )
+        .into());
     }
 
     let mut call = PluginCallContext {
         interpreter,
-        handles: Vec::new(),
+        handles: Rc::clone(&binding.handles),
         string_buffers: Vec::new(),
         error: None,
+        diagnostic: None,
     };
     let abi_arguments = arguments
         .iter()
-        .zip(&parameter_types)
+        .zip(&binding.parameter_types)
         .map(|(value, expected)| encode_argument(&mut call, value, *expected))
         .collect::<Result<Vec<_>, _>>()?;
     let mut host_context = HostContext {
         phase: HostPhase::Call(&mut call),
         interner: interpreter.interner(),
-        library,
+        library: Rc::clone(&binding.library),
     };
     let mut result = AbiValue::void();
     let status = catch_unwind(AssertUnwindSafe(|| unsafe {
-        function(
-            user_data,
+        (binding.function)(
+            binding.user_data,
             &HOST_API,
             &mut host_context as *mut HostContext as *mut c_void,
             abi_arguments.as_ptr(),
@@ -373,19 +581,22 @@ fn invoke_plugin_function(
             &mut result,
         )
     }))
-    .map_err(|_| "Native plugin function panicked.".to_string())?;
+    .map_err(|_| NativeCallError::Message("Native plugin function panicked.".to_string()))?;
 
+    if let Some(diagnostic) = call.diagnostic.take() {
+        return Err(NativeCallError::Diagnostic(diagnostic));
+    }
     if status != 0 {
-        return Err(call
-            .error
-            .unwrap_or_else(|| format!("Native plugin function failed with status {status}.")));
+        return Err(NativeCallError::Message(call.error.unwrap_or_else(|| {
+            format!("Native plugin function failed with status {status}.")
+        })));
     }
     if let Some(error) = call.error {
-        return Err(error);
+        return Err(NativeCallError::Message(error));
     }
 
-    let value = decode_value(&mut call, result)?;
-    validate_return_type(&value, return_type)?;
+    let value = decode_value(&mut call, result).map_err(NativeCallError::Message)?;
+    validate_return_type(&value, binding.return_type).map_err(NativeCallError::Message)?;
     Ok(value)
 }
 
@@ -490,12 +701,11 @@ fn buffered_string(context: &mut PluginCallContext, bytes: &[u8]) -> AbiValue {
 }
 
 fn encode_handle(context: &mut PluginCallContext, value: Object) -> Result<AbiValue, String> {
-    if context.handles.len() >= MAX_ABI_ITEMS {
-        return Err("Native plugin call exceeded the host-handle limit.".to_string());
-    }
-    context.handles.push(value);
-    let handle = u64::try_from(context.handles.len())
-        .map_err(|_| "Native plugin handle table overflowed.".to_string())?;
+    let handle = context
+        .handles
+        .borrow_mut()
+        .insert(value)
+        .map_err(|error| format!("Native plugin host handle allocation failed: {error}"))?;
     Ok(AbiValue {
         tag: value_tag::HANDLE,
         handle,
@@ -526,12 +736,8 @@ fn decode_value(context: &mut PluginCallContext, value: AbiValue) -> Result<Obje
         }
         value_tag::HANDLE => context
             .handles
-            .get(
-                usize::try_from(value.handle)
-                    .ok()
-                    .and_then(|handle| handle.checked_sub(1))
-                    .ok_or_else(|| "Native plugin returned an invalid host handle.".to_string())?,
-            )
+            .borrow()
+            .get(value.handle)
             .cloned()
             .ok_or_else(|| "Native plugin returned an unknown host handle.".to_string()),
         _ => Err(format!(
@@ -685,21 +891,22 @@ unsafe extern "C-unwind" fn host_register_function(
             .map(|tag| type_datatype(*tag))
             .collect::<Result<Vec<_>, _>>()?;
         let result = type_datatype(return_type)?;
-        let callback_library = Rc::clone(&context.library);
-        let callback_parameter_tags = parameter_tags.clone();
-        registration
-            .module
-            .raw_func(&name, parameters, result, move |interpreter, arguments| {
-                invoke_plugin_function(
-                    interpreter,
-                    Rc::clone(&callback_library),
-                    function,
-                    user_data,
-                    callback_parameter_tags.clone(),
-                    return_type,
-                    arguments,
-                )
-            });
+        let binding = PluginFunctionBinding {
+            library: Rc::clone(&context.library),
+            handles: Rc::clone(&registration.handles),
+            function,
+            user_data,
+            parameter_types: parameter_tags,
+            return_type,
+        };
+        registration.module.raw_func_structured(
+            &name,
+            parameters,
+            result,
+            move |interpreter, arguments| {
+                invoke_plugin_function(interpreter, &binding, arguments)
+            },
+        );
         registration.registered_functions.insert(name);
         Ok(())
     })
@@ -720,12 +927,12 @@ unsafe extern "C-unwind" fn host_call_value(
             return Err("call_value is only valid while a plugin function is running.".into());
         };
         let call = unsafe { &mut *call_ptr };
-        let index = usize::try_from(callable_handle)
-            .ok()
-            .and_then(|handle| handle.checked_sub(1))
-            .ok_or_else(|| "call_value received an invalid host handle.".to_string())?;
-        let Some(Object::Callable(callable)) = call.handles.get(index).cloned() else {
-            return Err("call_value handle does not refer to a callable.".to_string());
+        let callable = {
+            let handles = call.handles.borrow();
+            let Some(Object::Callable(callable)) = handles.get(callable_handle) else {
+                return Err("call_value handle does not refer to a callable.".to_string());
+            };
+            callable.clone()
         };
         let abi_arguments = unsafe { copy_abi_values(arguments, argument_count) }?;
         let decoded_arguments = abi_arguments
@@ -737,7 +944,11 @@ unsafe extern "C-unwind" fn host_call_value(
             .call(unsafe { &mut *call.interpreter }, decoded_arguments)
         {
             Ok(value) => value,
-            Err(ExecOutcome::Diagnostic(error)) => return Err(error.to_string()),
+            Err(ExecOutcome::Diagnostic(error)) => {
+                let message = error.to_string();
+                call.diagnostic = Some(error);
+                return Err(message);
+            }
             Err(ExecOutcome::ControlFlow(_)) => {
                 return Err("Control-flow signals cannot cross the native plugin ABI.".to_string());
             }
@@ -764,17 +975,15 @@ unsafe extern "C-unwind" fn host_make_foreign(
             return Err("make_foreign is only valid while a plugin function is running.".into());
         };
         let call = unsafe { &mut *call_ptr };
-        if call.handles.len() >= MAX_ABI_ITEMS {
-            return Err("Native plugin call exceeded the host-handle limit.".to_string());
-        }
         let foreign = ForeignValue::new(PluginForeignHandle {
             value,
             drop,
             _library: Rc::clone(&context.library),
         });
-        call.handles.push(Object::Foreign(foreign));
-        let id = u64::try_from(call.handles.len())
-            .map_err(|_| "Native plugin handle table overflowed.".to_string())?;
+        let id = call
+            .handles
+            .borrow_mut()
+            .insert(Object::Foreign(foreign))?;
         unsafe { *handle = id };
         Ok(())
     })
@@ -793,12 +1002,17 @@ unsafe extern "C-unwind" fn host_foreign_pointer(
             return Err("foreign_pointer is only valid while a plugin function is running.".into());
         };
         let call = unsafe { &mut *call_ptr };
-        let index = usize::try_from(handle)
-            .ok()
-            .and_then(|handle| handle.checked_sub(1))
-            .ok_or_else(|| "foreign_pointer received an invalid host handle.".to_string())?;
-        let Some(Object::Foreign(foreign)) = call.handles.get(index) else {
-            return Err("foreign_pointer handle does not refer to a foreign value.".to_string());
+        let foreign = {
+            let handles = call.handles.borrow();
+            match handles.get(handle) {
+                Some(Object::Foreign(foreign)) => foreign.clone(),
+                Some(_) => {
+                    return Err("foreign_pointer handle does not refer to a foreign value.".to_string());
+                }
+                None => {
+                    return Err("foreign_pointer received an unknown host handle.".to_string());
+                }
+            }
         };
         let handle = foreign
             .downcast_ref::<PluginForeignHandle>()
@@ -818,9 +1032,23 @@ unsafe extern "C-unwind" fn host_report_error(context: *mut c_void, message: Abi
             HostPhase::Register(registration) => {
                 unsafe { &mut *registration }.error = Some(message)
             }
-            HostPhase::Call(call) => unsafe { &mut *call }.error = Some(message),
+            HostPhase::Call(call) => {
+                let call = unsafe { &mut *call };
+                call.error = Some(message);
+                call.diagnostic = None;
+            }
         }
         Ok(())
+    })
+}
+
+unsafe extern "C-unwind" fn host_release_handle(context: *mut c_void, handle: u64) -> i32 {
+    ffi_status(context, |context| {
+        let HostPhase::Call(call_ptr) = context.phase else {
+            return Err("release_handle is only valid while a plugin function is running.".into());
+        };
+        let call = unsafe { &mut *call_ptr };
+        call.handles.borrow_mut().release(handle)
     })
 }
 
@@ -860,6 +1088,41 @@ mod tests {
             validate_descriptor(&descriptor)
                 .unwrap_err()
                 .contains("Unsupported native plugin ABI version")
+        );
+    }
+
+    #[test]
+    fn accepts_v1_descriptor_at_base_size_and_rejects_truncated_records() {
+        let mut descriptor = PluginDescriptor {
+            abi_version: plugin_abi::ABI_VERSION,
+            struct_size: plugin_abi::PLUGIN_DESCRIPTOR_V1_SIZE as u32,
+            name: AbiSlice {
+                data: std::ptr::null(),
+                len: 0,
+            },
+            register: None,
+        };
+        assert!(validate_descriptor(&descriptor).is_ok());
+        assert!(descriptor.has_v1_layout());
+
+        descriptor.struct_size = (plugin_abi::PLUGIN_DESCRIPTOR_V1_SIZE - 1) as u32;
+        assert!(
+            validate_descriptor(&descriptor)
+                .unwrap_err()
+                .contains("smaller than the v1 descriptor")
+        );
+        assert!(!descriptor.has_v1_layout());
+    }
+
+    #[test]
+    fn host_api_exposes_full_v1_layout_and_additive_fields() {
+        assert!(HOST_API.has_v1_layout());
+        assert!(HOST_API.struct_size as usize >= plugin_abi::HOST_API_V1_SIZE);
+        assert!(
+            HOST_API.has_field_at(
+                std::mem::offset_of!(HostApi, release_handle),
+                std::mem::size_of::<Option<plugin_abi::ReleaseHandle>>(),
+            )
         );
     }
 }

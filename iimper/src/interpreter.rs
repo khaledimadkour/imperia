@@ -38,6 +38,7 @@ pub struct Interpreter {
     interner: SharedInterner,
     self_symbol: crate::Symbol,
     main_symbol: crate::Symbol,
+    call_tokens: Vec<Token>,
 }
 
 /// Represents the status of a constant.
@@ -77,6 +78,7 @@ impl Interpreter {
             interner,
             self_symbol,
             main_symbol,
+            call_tokens: Vec::new(),
         }
     }
 
@@ -90,6 +92,15 @@ impl Interpreter {
 
     pub fn add_library_root(&mut self, directory: PathBuf) {
         self.module_loader.add_library_root(directory);
+    }
+
+    pub fn add_plugin_root(&mut self, directory: PathBuf) {
+        self.module_loader.add_plugin_root(directory);
+    }
+
+    /// The source token of the call currently being evaluated, if any.
+    pub(crate) fn current_call_token(&self) -> Option<&Token> {
+        self.call_tokens.last()
     }
 
     pub(crate) fn store_module_ast(&mut self, id: ModuleId, ast: Rc<[statement::Statement]>) {
@@ -108,6 +119,13 @@ impl Interpreter {
     /// Resolves an `Invoke` path to either a compiled-in module or an
     /// Imperia library file.
     pub fn find_library(&self, segments: &[Token]) -> Option<ModuleId> {
+        self.module_loader.resolve_without_discovery(segments)
+    }
+
+    pub(crate) fn find_library_checked(
+        &mut self,
+        segments: &[Token],
+    ) -> Result<Option<ModuleId>, String> {
         self.module_loader.resolve(segments)
     }
 
@@ -289,6 +307,7 @@ impl Interpreter {
     pub fn interpret(&mut self, program: CheckedProgram) -> Result<(), ExecOutcome> {
         let statements = program.into_statements();
         self.config.is_program = false;
+        self.call_tokens.clear();
         self.pending_consts.clear();
         self.prepare_pending_consts(&statements);
         for stmnt in statements {
@@ -1009,44 +1028,49 @@ impl expression::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             arguments.push(self.evaluate(arg)?);
         }
 
-        match callee {
+        self.call_tokens.push(expression.paren.clone());
+        let result = match callee {
             Object::Callable(function) => {
                 let arity = function.func.arity();
                 if arguments.len() != arity {
-                    return Err(Self::runtime_error(
+                    Err(Self::runtime_error(
                         &expression.paren,
                         format!(
                             "Expected {} argument(s) but got {}.",
                             arity,
                             arguments.len()
                         ),
-                    ));
+                    ))
+                } else {
+                    function.func.call(self, arguments)
                 }
-                function.func.call(self, arguments)
             }
             Object::EnumConstructor(definition, variant) => {
                 let expected = definition.variants.get(&variant).copied().unwrap_or(0);
                 if arguments.len() != expected {
-                    return Err(Self::runtime_error(
+                    Err(Self::runtime_error(
                         &expression.paren,
                         format!(
                             "Expected {} argument(s) but got {}.",
                             expected,
                             arguments.len()
                         ),
-                    ));
+                    ))
+                } else {
+                    Ok(Object::EnumValue(Rc::new(EnumValue {
+                        enum_name: definition.name.clone(),
+                        variant,
+                        fields: arguments,
+                    })))
                 }
-                Ok(Object::EnumValue(Rc::new(EnumValue {
-                    enum_name: definition.name.clone(),
-                    variant,
-                    fields: arguments,
-                })))
             }
             _ => Err(Self::runtime_error(
                 &expression.paren,
                 "Can only call functions and classes.",
             )),
-        }
+        };
+        self.call_tokens.pop();
+        result
     }
 
     fn visit_get_expression(
@@ -1470,11 +1494,15 @@ impl statement::Visitor<Result<Object, ExecOutcome>> for Interpreter {
             return Ok(Object::Void);
         };
         let display = statement.path.dotted();
-        let Some(path) = self.find_library(&statement.path.segments) else {
-            return Err(Self::runtime_error(
-                &alias,
-                format!("Cannot find library '{}'.", display),
-            ));
+        let path = match self.find_library_checked(&statement.path.segments) {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                return Err(Self::runtime_error(
+                    &alias,
+                    format!("Cannot find library '{}'.", display),
+                ));
+            }
+            Err(error) => return Err(Self::runtime_error(&alias, error)),
         };
         let value = self.load_module_value(&path)?;
         self.define_declared(statement.slot.get(), &alias, value);

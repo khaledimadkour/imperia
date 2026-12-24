@@ -42,9 +42,19 @@ impl<'a> Resolver<'a> {
             .first()
             .cloned()
             .unwrap_or_else(Self::synthetic_token);
-        let Some(module_id) = self.interpreter.find_library(&statement.path.segments) else {
-            self.error(&path_token, format!("Cannot find library '{}'.", display));
-            return None;
+        let module_id = match self.interpreter.find_library_checked(&statement.path.segments) {
+            Ok(Some(module_id)) => module_id,
+            Ok(None) => {
+                self.error(&path_token, format!("Cannot find library '{}'.", display));
+                return None;
+            }
+            Err(error) => {
+                self.diagnostics.runtime_error(crate::error::RuntimeError::new(
+                    path_token.clone(),
+                    &error,
+                ));
+                return None;
+            }
         };
         if self
             .invoke_stack

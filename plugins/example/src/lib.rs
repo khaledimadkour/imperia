@@ -1,6 +1,10 @@
 use iimper::plugin_abi::{self, AbiSlice, AbiValue, HostApi, PluginDescriptor, PluginFunction};
 use iimper::{Imperia, Interpreter, IntoObject, Module, Value};
-use std::{ffi::c_void, ptr};
+use std::{cell::Cell, ffi::c_void, ptr};
+
+thread_local! {
+    static STORED_CALLBACK: Cell<u64> = const { Cell::new(0) };
+}
 
 const ABI_PLUGIN_NAME: &[u8] = b"DynamicExample";
 
@@ -56,7 +60,7 @@ unsafe extern "C-unwind" fn register_abi(host: *const HostApi, context: *mut c_v
         return -1;
     };
 
-    let registrations: [(&[u8], &[u32], u32, PluginFunction); 6] = [
+    let registrations: [(&[u8], &[u32], u32, PluginFunction); 9] = [
         (
             b"plugin_value",
             &[],
@@ -92,6 +96,24 @@ unsafe extern "C-unwind" fn register_abi(host: *const HostApi, context: *mut c_v
             &[],
             plugin_abi::type_tag::VOID,
             abi_report_failure,
+        ),
+        (
+            b"store_callback",
+            &[plugin_abi::type_tag::VALUE],
+            plugin_abi::type_tag::VOID,
+            abi_store_callback,
+        ),
+        (
+            b"invoke_stored",
+            &[],
+            plugin_abi::type_tag::INT,
+            abi_invoke_stored,
+        ),
+        (
+            b"invoke_stored_ignoring_failures",
+            &[],
+            plugin_abi::type_tag::VOID,
+            abi_invoke_stored_ignoring_failures,
         ),
     ];
 
@@ -248,6 +270,71 @@ unsafe extern "C-unwind" fn abi_wrong_return(
             ..AbiValue::void()
         };
     }
+    0
+}
+
+unsafe extern "C-unwind" fn abi_store_callback(
+    _user_data: *mut c_void,
+    _host: *const HostApi,
+    _context: *mut c_void,
+    arguments: *const AbiValue,
+    argument_count: usize,
+    result: *mut AbiValue,
+) -> i32 {
+    if argument_count != 1 || arguments.is_null() || result.is_null() {
+        return -1;
+    }
+    let argument = unsafe { &*arguments };
+    if argument.tag != plugin_abi::value_tag::HANDLE {
+        return -1;
+    }
+    STORED_CALLBACK.with(|slot| slot.set(argument.handle));
+    unsafe { *result = AbiValue::void() };
+    0
+}
+
+unsafe extern "C-unwind" fn abi_invoke_stored(
+    _user_data: *mut c_void,
+    host: *const HostApi,
+    context: *mut c_void,
+    _arguments: *const AbiValue,
+    argument_count: usize,
+    result: *mut AbiValue,
+) -> i32 {
+    if argument_count != 0 || result.is_null() || host.is_null() {
+        return -1;
+    }
+    let handle = STORED_CALLBACK.with(Cell::get);
+    if handle == 0 {
+        return -1;
+    }
+    let Some(call_value) = (unsafe { &*host }).call_value else {
+        return -1;
+    };
+    unsafe { call_value(context, handle, ptr::null(), 0, result) }
+}
+
+unsafe extern "C-unwind" fn abi_invoke_stored_ignoring_failures(
+    _user_data: *mut c_void,
+    host: *const HostApi,
+    context: *mut c_void,
+    _arguments: *const AbiValue,
+    argument_count: usize,
+    result: *mut AbiValue,
+) -> i32 {
+    if argument_count != 0 || result.is_null() || host.is_null() {
+        return -1;
+    }
+    let handle = STORED_CALLBACK.with(Cell::get);
+    if handle == 0 {
+        return -1;
+    }
+    let Some(call_value) = (unsafe { &*host }).call_value else {
+        return -1;
+    };
+    let mut ignored = AbiValue::void();
+    let _ = unsafe { call_value(context, handle, ptr::null(), 0, &mut ignored) };
+    unsafe { *result = AbiValue::void() };
     0
 }
 

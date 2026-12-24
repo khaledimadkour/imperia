@@ -24,6 +24,13 @@ pub struct CallableObject {
     pub func: Rc<dyn Callable>,
 }
 
+impl CallableObject {
+    /// Returns a stable identity for the underlying callable allocation.
+    pub(crate) fn identity(&self) -> usize {
+        Rc::as_ptr(&self.func) as *const () as usize
+    }
+}
+
 impl Debug for CallableObject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Callable")

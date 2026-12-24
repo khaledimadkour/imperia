@@ -85,6 +85,11 @@ impl Imperia {
     /// Script directory setter
     pub fn set_script_dir(&mut self, dir: Option<PathBuf>) { self.script_dir = dir; }
 
+    /// Adds a directory (or plugin file) to the lazy native-plugin search roots.
+    pub fn add_plugin_root(&mut self, directory: impl Into<PathBuf>) {
+        self.interpreter.add_plugin_root(directory.into());
+    }
+
     pub fn register_native_module(&mut self, module: Module) -> Result<(), String> {
         self.interpreter.register_native_module(module)
     }
@@ -141,9 +146,17 @@ impl Imperia {
             _ => return,
         };
 
-        // If the script directory is set, add it as a library root for module resolution.
-        if let Some(directory) = script_dir {
+        // If the script directory is set, add it as a library and plugin root
+        // for module resolution. A `plugins/` subdirectory is also searched.
+        if let Some(directory) = script_dir
+            && !directory.as_os_str().is_empty()
+        {
             interpreter.add_library_root(directory.to_path_buf());
+            interpreter.add_plugin_root(directory.to_path_buf());
+            let plugins = directory.join("plugins");
+            if plugins.is_dir() {
+                interpreter.add_plugin_root(plugins);
+            }
         }
         
         // If we're running in REPL mode, we want to preserve the resolver state across runs.

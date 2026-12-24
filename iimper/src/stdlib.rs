@@ -23,12 +23,16 @@ impl Callable for MapConstructor {
 
     fn call(
         &self,
-        _interpreter: &mut Interpreter,
+        interpreter: &mut Interpreter,
         arguments: Vec<Object>,
     ) -> Result<Object, ExecOutcome> {
         if !arguments.is_empty() {
+            let token = interpreter
+                .current_call_token()
+                .cloned()
+                .unwrap_or_else(|| Token::identifier("Map"));
             return Err(Interpreter::runtime_error(
-                &Token::identifier("Map"),
+                &token,
                 format!(
                     "Expected 0 argument(s) for 'Map' but got {}.",
                     arguments.len()

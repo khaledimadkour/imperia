@@ -382,7 +382,25 @@ impl_native_fn!(A, B, C, D);
 impl_native_fn!(A, B, C, D, E);
 impl_native_fn!(A, B, C, D, E, G);
 
-type Callback = Rc<dyn Fn(&mut Interpreter, Vec<Object>) -> Result<Object, String>>;
+/// Internal error returned by a native function implementation.
+///
+/// Ordinary native callbacks report a message that is located at the Imperia
+/// call site. Native plugins may instead preserve a structured diagnostic
+/// produced while the plugin called back into a script callable.
+#[derive(Debug)]
+pub(crate) enum NativeCallError {
+    Message(String),
+    Diagnostic(Diagnostic),
+}
+
+impl From<String> for NativeCallError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+type Callback =
+    Rc<dyn Fn(&mut Interpreter, Vec<Object>) -> Result<Object, NativeCallError>>;
 
 #[derive(Clone)]
 pub struct NativeFunction {
@@ -395,6 +413,13 @@ pub struct NativeFunction {
 impl NativeFunction {
     fn token(&self) -> Token {
         Token::identifier(self.name.clone())
+    }
+
+    fn location(&self, interpreter: &Interpreter) -> Token {
+        interpreter
+            .current_call_token()
+            .cloned()
+            .unwrap_or_else(|| self.token())
     }
 }
 
@@ -410,7 +435,7 @@ impl Callable for NativeFunction {
     ) -> Result<Object, ExecOutcome> {
         if arguments.len() != self.params.len() {
             return Err(Diagnostic::Runtime(RuntimeError::new(
-                self.token(),
+                self.location(interpreter),
                 &format!(
                     "Expected {} argument(s) but got {}.",
                     self.params.len(),
@@ -419,9 +444,17 @@ impl Callable for NativeFunction {
             ))
             .into());
         }
-        (self.callback)(interpreter, arguments).map_err(|message| {
-            Diagnostic::Runtime(RuntimeError::new(self.token(), &message)).into()
-        })
+        match (self.callback)(interpreter, arguments) {
+            Ok(value) => Ok(value),
+            Err(NativeCallError::Message(message)) => {
+                Err(Diagnostic::Runtime(RuntimeError::new(
+                    self.location(interpreter),
+                    &message,
+                ))
+                .into())
+            }
+            Err(NativeCallError::Diagnostic(diagnostic)) => Err(diagnostic.into()),
+        }
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -509,7 +542,9 @@ impl Module {
             params: F::param_types(),
             ret: F::return_type(),
             callback: Rc::new(move |interpreter, arguments| {
-                function.invoke(interpreter, arguments)
+                function
+                    .invoke(interpreter, arguments)
+                    .map_err(NativeCallError::Message)
             }),
         });
         self
@@ -524,6 +559,21 @@ impl Module {
     ) -> &mut Self
     where
         F: Fn(&mut Interpreter, Vec<Object>) -> Result<Object, String> + 'static,
+    {
+        self.raw_func_structured(name, params, ret, move |interpreter, arguments| {
+            callback(interpreter, arguments).map_err(NativeCallError::Message)
+        })
+    }
+
+    pub(crate) fn raw_func_structured<F>(
+        &mut self,
+        name: &str,
+        params: Vec<DataType>,
+        ret: DataType,
+        callback: F,
+    ) -> &mut Self
+    where
+        F: Fn(&mut Interpreter, Vec<Object>) -> Result<Object, NativeCallError> + 'static,
     {
         self.functions.push(NativeFunction {
             name: name.to_string(),

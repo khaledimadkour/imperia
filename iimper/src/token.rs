@@ -155,6 +155,11 @@ impl ForeignValue {
     pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
         self.value.downcast_ref()
     }
+
+    /// Returns a stable identity for the shared foreign payload.
+    pub(crate) fn identity(&self) -> usize {
+        Rc::as_ptr(&self.value) as *const () as usize
+    }
 }
 
 impl std::fmt::Debug for ForeignValue {
