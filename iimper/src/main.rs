@@ -6,19 +6,46 @@ use std::{
 
 use iimper::Imperia;
 
+const USAGE: &str = "Usage: iimper [script]";
+
+/// Prints the command-line help text.
+fn print_help() {
+    println!("Imperia programming language interpreter\n");
+    println!("{USAGE}\n");
+    println!("Arguments:");
+    println!("  [script]             Run an Imperia source file\n");
+    println!("Options:");
+    println!("  -h, --help           Print this help message");
+    println!("  -V, --version        Print version information");
+}
+
+/// Prints a usage error and exits with EX_USAGE.
+fn usage_error(message: Option<&str>) -> ! {
+    if let Some(message) = message {
+        eprintln!("iimper: {message}");
+    }
+    eprintln!("{USAGE}");
+    eprintln!("Try 'iimper --help' for more information.");
+    exit(64); // Sysexit code EX_USAGE
+}
+
 /// The main entry point for the Imperia interpreter.
 fn main() {
     let args: Vec<String> = env::args().collect();
 
-    if args.len() > 2 {
-        println!("Usage: iimper [script]");
-        exit(64); // Sysexit code EX_USAGE
-    } else if args.len() == 2 {
-        // e.g. ```iimper example.impr```
-        run_file(&args[1])
-    } else {
+    match args.as_slice() {
         // e.g. ```iimper```
-        run_prompt();
+        [_] => run_prompt(),
+        [_, flag] if flag == "-h" || flag == "--help" => print_help(),
+        [_, flag] if flag == "-V" || flag == "--version" => {
+            println!("iimper {}", env!("CARGO_PKG_VERSION"));
+        }
+        [_, script] if script != "-" && script.starts_with('-') => {
+            usage_error(Some(&format!("unknown option '{script}'")));
+        }
+        // e.g. ```iimper example.impr```
+        [_, script] => run_file(script),
+        _ => usage_error(None),
     }
 }
 

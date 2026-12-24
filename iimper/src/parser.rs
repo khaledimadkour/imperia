@@ -244,6 +244,9 @@ impl Parser {
                         if !self.match_next(&[TokenType::Comma]) {
                             break;
                         }
+                        if self.check(TokenType::LeftParen) {
+                            break;
+                        }
                     }
                     datatypes
                 } else {
@@ -309,6 +312,9 @@ impl Parser {
                     loop {
                         datatypes.push(self.datatype(diagnostics)?);
                         if !self.match_next(&[TokenType::Comma]) {
+                            break;
+                        }
+                        if self.check(TokenType::LeftBrace) {
                             break;
                         }
                     }
@@ -402,6 +408,9 @@ impl Parser {
                 loop {
                     variants.push(self.enum_variant(diagnostics)?);
                     if !self.match_next(&[TokenType::Comma]) {
+                        break;
+                    }
+                    if self.check(TokenType::RightBrace) {
                         break;
                     }
                 }
@@ -515,6 +524,9 @@ impl Parser {
                 loop {
                     datatypes.push(self.datatype(diagnostics)?);
                     if !self.match_next(&[TokenType::Comma]) {
+                        break;
+                    }
+                    if self.check(TokenType::RightParen) {
                         break;
                     }
                 }
@@ -744,6 +756,9 @@ impl Parser {
         loop {
             generics.push(self.generic_param(diagnostics)?);
             if !self.match_next(&[TokenType::Comma]) {
+                break;
+            }
+            if self.check(TokenType::Greater) {
                 break;
             }
         }
@@ -976,7 +991,7 @@ impl Parser {
                 TokenType::Else,
                 "Expect Else after If statement.",
             )?;
-            let else_block = if self.check(TokenType::If) {
+            let else_block = if self.match_next(&[TokenType::If]) {
                 self.if_statement(diagnostics)?
             } else {
                 self.block_statement(diagnostics)?
@@ -1137,6 +1152,9 @@ impl Parser {
                                 TokenType::Comma,
                                 "Expect ',' between tuple items.",
                             )?;
+                            if self.match_next(&[TokenType::RightParen]) {
+                                break;
+                            }
                         }
                         Ok(Pattern::TupleVariant(TupleVariantPattern {
                             name: path,
@@ -1159,16 +1177,16 @@ impl Parser {
                     TokenType::Comma,
                     "Expect at least one ',' after tuple pattern.",
                 )?;
-                if !self.match_next(&[TokenType::RightParen]) {
+                while !self.match_next(&[TokenType::RightParen]) {
                     elements.push(self.pattern(diagnostics)?);
-                    while !self.match_next(&[TokenType::RightParen]) {
-                        self.consume(
-                            diagnostics,
-                            TokenType::Comma,
-                            "Expect ',' between tuple pattern.",
-                        )?;
-                        elements.push(self.pattern(diagnostics)?);
+                    if self.match_next(&[TokenType::RightParen]) {
+                        break;
                     }
+                    self.consume(
+                        diagnostics,
+                        TokenType::Comma,
+                        "Expect ',' between tuple pattern.",
+                    )?;
                 }
                 Ok(Pattern::Tuple(TuplePattern { elements }))
             }
@@ -1364,9 +1382,9 @@ impl Parser {
         &mut self,
         diagnostics: &mut Diagnostics,
     ) -> Result<Expression, ParseError> {
-        let mut expression = self.cast_expression(diagnostics)?;
+        let mut expression = self.ternary_expression(diagnostics)?;
         while self.match_next(&[TokenType::Comma]) {
-            let right = Rc::new(self.cast_expression(diagnostics)?);
+            let right = Rc::new(self.ternary_expression(diagnostics)?);
             expression = Expression::Comma(CommaExpr {
                 expressions: vec![Rc::new(expression), right],
             });
@@ -1375,7 +1393,7 @@ impl Parser {
     }
 
     fn cast_expression(&mut self, diagnostics: &mut Diagnostics) -> Result<Expression, ParseError> {
-        let mut expression = self.ternary_expression(diagnostics)?;
+        let mut expression = self.exponent_expression(diagnostics)?;
         while self.match_next(&[TokenType::As]) {
             let as_operator = self.previous().clone();
             let datatype = self.datatype(diagnostics)?;
@@ -1459,15 +1477,10 @@ impl Parser {
                     TokenType::Comma,
                     "Expect at least one ',' after Tuple datatype.",
                 )?;
-                if !self.check(TokenType::RightParen) {
+                while !self.check(TokenType::RightParen) {
                     datatypes.push(self.datatype(diagnostics)?);
-                    while !self.check(TokenType::RightParen) {
-                        self.consume(
-                            diagnostics,
-                            TokenType::Comma,
-                            "Expect ',' after Tuple datatype.",
-                        )?;
-                        datatypes.push(self.datatype(diagnostics)?);
+                    if !self.match_next(&[TokenType::Comma]) {
+                        break;
                     }
                 }
                 self.consume(
@@ -1528,6 +1541,11 @@ impl Parser {
                 if self.match_next(&[TokenType::Lesser]) {
                     generics.push(self.datatype(diagnostics)?);
                     while self.match_next(&[TokenType::Comma]) {
+                        if self.check(TokenType::Greater)
+                            || self.check(TokenType::GreaterGreater)
+                        {
+                            break;
+                        }
                         generics.push(self.datatype(diagnostics)?);
                     }
                     self.consume_angle_close(diagnostics, "Expect '>' after generic parameters.")?;
@@ -1740,11 +1758,11 @@ impl Parser {
         &mut self,
         diagnostics: &mut Diagnostics,
     ) -> Result<Expression, ParseError> {
-        let mut expression = self.exponent_expression(diagnostics)?;
+        let mut expression = self.cast_expression(diagnostics)?;
 
         while self.match_next(&[TokenType::Star, TokenType::Slash, TokenType::Percent]) {
             let operator = self.previous().clone();
-            let right = self.exponent_expression(diagnostics)?;
+            let right = self.cast_expression(diagnostics)?;
 
             expression = Expression::Binary(BinaryExpr {
                 left: Rc::new(expression),
@@ -1817,16 +1835,21 @@ impl Parser {
                         "Expect '(' before arguments.",
                     )?;
                     let mut arguments = vec![];
-                    if !self.check(TokenType::RightParen) {
-                        arguments.push(Rc::new(self.ternary_expression(diagnostics)?));
-                    }
-                    while !self.match_next(&[TokenType::RightParen]) {
-                        self.consume(
-                            diagnostics,
-                            TokenType::Comma,
-                            "Expect ',' between arguments.",
-                        )?;
-                        arguments.push(Rc::new(self.ternary_expression(diagnostics)?));
+                    if !self.match_next(&[TokenType::RightParen]) {
+                        loop {
+                            arguments.push(Rc::new(self.ternary_expression(diagnostics)?));
+                            if self.match_next(&[TokenType::RightParen]) {
+                                break;
+                            }
+                            self.consume(
+                                diagnostics,
+                                TokenType::Comma,
+                                "Expect ',' between arguments.",
+                            )?;
+                            if self.match_next(&[TokenType::RightParen]) {
+                                break;
+                            }
+                        }
                     }
                     expression = Expression::Call(CallExpr {
                         callee: Rc::new(expression),
@@ -1968,12 +1991,7 @@ impl Parser {
 
         if self.match_next(&[TokenType::LeftParen]) {
             let expression = Rc::new(self.ternary_expression(diagnostics)?);
-            if self.check(TokenType::RightParen) {
-                self.consume(
-                    diagnostics,
-                    TokenType::RightParen,
-                    "Expect ')' after expression.",
-                )?;
+            if self.match_next(&[TokenType::RightParen]) {
                 return Ok(Expression::Grouping(GroupingExpr { expression }));
             }
             let mut tuple_items = vec![expression];
@@ -1982,15 +2000,10 @@ impl Parser {
                 TokenType::Comma,
                 "Expect ',' for Tuple literal.",
             )?;
-            if !self.check(TokenType::RightParen) {
+            while !self.check(TokenType::RightParen) {
                 tuple_items.push(Rc::new(self.ternary_expression(diagnostics)?));
-                while !self.check(TokenType::RightParen) {
-                    self.consume(
-                        diagnostics,
-                        TokenType::Comma,
-                        "Expect ',' for Tuple literal.",
-                    )?;
-                    tuple_items.push(Rc::new(self.ternary_expression(diagnostics)?));
+                if !self.match_next(&[TokenType::Comma]) {
+                    break;
                 }
             }
             self.consume(
@@ -2005,16 +2018,11 @@ impl Parser {
 
         if self.match_next(&[TokenType::LeftBracket]) {
             let mut array_items = vec![];
-            if !self.check(TokenType::RightBracket) {
-                array_items.push(Rc::new(self.ternary_expression(diagnostics)?));
-            }
             while !self.check(TokenType::RightBracket) {
-                self.consume(
-                    diagnostics,
-                    TokenType::Comma,
-                    "Expect ',' between Array items.",
-                )?;
                 array_items.push(Rc::new(self.ternary_expression(diagnostics)?));
+                if !self.match_next(&[TokenType::Comma]) {
+                    break;
+                }
             }
             self.consume(
                 diagnostics,
@@ -2117,6 +2125,9 @@ impl Parser {
                     let datatype = self.datatype(diagnostics)?;
                     parameters.push(Param { name, datatype, slot: Cell::new(None) });
                     if !self.match_next(&[TokenType::Comma]) {
+                        break;
+                    }
+                    if self.check(TokenType::Pipe) {
                         break;
                     }
                 }

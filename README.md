@@ -63,6 +63,20 @@ cargo install --git https://github.com/khaledimadkour/imperia iimper
 Only Linux x86_64 binaries are provided for now. Windows and macOS users can
 build from source as shown above.
 
+## Command Line
+
+```sh
+iimper [script]
+iimper --help
+iimper --version
+```
+
+With no arguments, `iimper` starts a REPL. Passing a script runs it.
+`-h`/`--help` prints usage and `-V`/`--version` prints the interpreter version.
+
+Exit codes follow `sysexits`: `64` for usage errors, `65` for compile or parse
+errors, `66` for file errors, and `70` for runtime errors.
+
 ## A Refined Taste of Imperia
 
 ```imperia

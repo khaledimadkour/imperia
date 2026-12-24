@@ -219,3 +219,154 @@ fn rejects_missing_semicolon_after_program() {
     assert!(result.is_err());
     assert!(had_error);
 }
+
+#[test]
+fn parses_else_if_chain() {
+    let statements = unwrap_parse(
+        "Program demo; Func main() { If (a) { 1 } Else If (b) { 2 } Else { 3 } }",
+    );
+
+    let Statement::If(outer) = &function_body(&statements).statements[0] else {
+        panic!("expected if statement");
+    };
+    assert!(matches!(
+        outer.condition.as_ref(),
+        Expression::Variable(VariableExpr { name, .. }) if name.lexeme() == "a"
+    ));
+    let Some(Statement::If(inner)) = outer.else_branch.as_deref() else {
+        panic!("expected Else If to parse as a nested If statement");
+    };
+    assert!(matches!(
+        inner.condition.as_ref(),
+        Expression::Variable(VariableExpr { name, .. }) if name.lexeme() == "b"
+    ));
+    assert!(matches!(
+        inner.else_branch.as_deref(),
+        Some(Statement::Block(_))
+    ));
+}
+
+#[test]
+fn parses_cast_precedence_and_chaining() {
+    let statements = unwrap_parse(
+        "Program demo; Func main() { Let x = 1 + 2 As Float * 3; Let y = -4 As Float As Str; }",
+    );
+    let body = function_body(&statements);
+
+    let Statement::Let(x) = &body.statements[0] else {
+        panic!("expected Let statement");
+    };
+    let Some(Expression::Binary(BinaryExpr {
+        operator,
+        right,
+        ..
+    })) = x.initializer.as_deref()
+    else {
+        panic!("expected additive binary expression");
+    };
+    assert_eq!(operator.token_type(), TokenType::Plus);
+    let Expression::Binary(BinaryExpr {
+        operator,
+        left,
+        right: inner_right,
+    }) = right.as_ref()
+    else {
+        panic!("expected multiplicative binary expression on the right");
+    };
+    assert_eq!(operator.token_type(), TokenType::Star);
+    assert!(matches!(left.as_ref(), Expression::Cast(_)));
+    assert!(matches!(
+        inner_right.as_ref(),
+        Expression::Literal(LiteralExpr {
+            value: Some(crate::token::Object::Integer(3)),
+        })
+    ));
+
+    let Statement::Let(y) = &body.statements[1] else {
+        panic!("expected Let statement");
+    };
+    let Some(Expression::Cast(outer)) = y.initializer.as_deref() else {
+        panic!("expected outer cast");
+    };
+    let Expression::Cast(inner) = outer.expression.as_ref() else {
+        panic!("expected chained inner cast");
+    };
+    assert!(matches!(inner.expression.as_ref(), Expression::Unary(_)));
+}
+
+#[test]
+fn parses_cast_in_all_expression_positions() {
+    unwrap_parse(
+        "Program demo;
+         Const limit: Float = 1 As Float;
+         Struct Point { x: Float }
+         Func consume(value: Float): Float { value }
+         Func main(): Void {
+             Let typed: Float = 2 As Float;
+             Let inferred = 3 As Float;
+             Let array = [1 As Float, 2 As Float,];
+             Let tuple = (1 As Float, 2 As Float,);
+             Let grouped = (3 As Float);
+             Let lambda = Func |x: Int,|: Float x As Float;
+             Let point = Point { x: 4 As Float, };
+             typed = 5 As Float;
+             consume(6 As Float,);
+             Proclaim (typed < 1.0 ? 1 As Float : 2 As Float);
+             Let precedence = 1 + 2 As Float;
+         }",
+    );
+}
+
+#[test]
+fn parses_trailing_commas_in_all_lists() {
+    unwrap_parse(
+        "Program demo;
+         Enum Color {
+             Red,
+             Green(Int,),
+             Custom(Int, Str,),
+         }
+         Struct Boxed<T,> {
+             value: T,
+         }
+         Alias Nested = Boxed<Boxed<Int,>>;
+         Trait Root {}
+         Trait Child: Root, {}
+         Class Base() {}
+         Class Derived: Base, () {
+             Public Func use<T,>(value: T,): T { value }
+         }
+         Func id<T,>(value: T,): T { value }
+         Func apply(f: Func(Int,): Int, value: Int,): Int { f(value) }
+         Func main(): Void {
+             Let color = Color.Custom(1, \"x\",);
+             Let array = [1, 2,];
+             Let tuple = (1, 2,);
+             Let single = (1,);
+             Let fn1 = Func |a: Int,| a;
+             Let fn2 = Func |a: Int, b: Int,| a + b;
+             id(1,);
+             apply(fn1, 2,);
+             Case (color) {
+                 When (Color.Green(1,)): { 1 }
+                 When ((1, 2,)): { 2 }
+                 When ((1,)): { 3 }
+                 When (Boxed { value: _, }): { 4 }
+                 Otherwise { 0 }
+             }
+         }",
+    );
+}
+
+#[test]
+fn rejects_double_commas_in_lists() {
+    for source in [
+        "Program demo; Func main() { f(1,,); }",
+        "Program demo; Func main() { Let xs = [1,,]; }",
+        "Program demo; Func main() { Let xs = (1,,); }",
+    ] {
+        let (result, had_error) = parse_source(source);
+        assert!(result.is_err(), "expected parse error for: {source}");
+        assert!(had_error, "expected diagnostics for: {source}");
+    }
+}

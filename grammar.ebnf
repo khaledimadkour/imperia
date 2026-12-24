@@ -23,10 +23,10 @@ identifier = xid-start {xid-continue} - keyword;
 path       = identifier {"." identifier};
 
 (* Datatypes *)
-datatype = primitive-datatype | ("[" datatype "]") | ("(" datatype "," [datatype {"," datatype}] ")") | path ["<" datatype {"," datatype} ">"] | function-type | "Self";
+datatype = primitive-datatype | ("[" datatype "]") | ("(" datatype "," [datatype {"," datatype} [","]] ")") | path ["<" datatype {"," datatype} [","] ">"] | function-type | "Self";
 
 primitive-datatype = "Str" | "Int" | "Int64" | "Float" | "Float64" | "Bool" | "Void" | "Char";
-function-type      = "Func" "(" [datatype {"," datatype}] ")" [":" datatype];
+function-type      = "Func" "(" [datatype {"," datatype} [","]] ")" [":" datatype];
 
 (* How do I define code? *)
 file = script-declaration {globals};
@@ -40,14 +40,13 @@ expression = comma-expression;
 
 (* Special Case Expressions *)
 lambda-param        = identifier ":" datatype;
-lambda-expression   = "Func" "|" [lambda-param {"," lambda-param}] "|" [":" datatype] (block-statement | ternary-expression);
+lambda-expression   = "Func" "|" [lambda-param {"," lambda-param} [","]] "|" [":" datatype] (block-statement | ternary-expression);
 grouping-expression = "(" ternary-expression ")";
 init-field          = identifier [":" ternary-expression];
-struct-init         = path "{" [init-field {"," init-field}] "}";
+struct-init         = path "{" [init-field {"," init-field} [","]] "}";
 
 (* Precedance Ladder *)
-comma-expression          = cast-expression {"," cast-expression};
-cast-expression           = ternary-expression ["As" datatype];
+comma-expression          = ternary-expression {"," ternary-expression};
 ternary-expression        = or-expression ["?" or-expression ":" ternary-expression];
 or-expression             = and-expression {"Or" and-expression};
 and-expression            = bitor-expression {"And" bitor-expression};
@@ -58,10 +57,11 @@ equality-expression       = comparison-expression {("==" | "!=") comparison-expr
 comparison-expression     = shift-expression {(">" | ">=" | "<" | "<=") shift-expression};
 shift-expression          = additive-expression {(">>" | "<<") additive-expression};
 additive-expression       = multiplicative-expression {("+" | "-") multiplicative-expression};
-multiplicative-expression = unary-expression {("*" | "/" | "%") unary-expression};
+multiplicative-expression = cast-expression {("*" | "/" | "%") cast-expression};
+cast-expression           = exponent-expression {"As" datatype};
 unary-expression          = {"!" | "-" | "Not"} exponent-expression;
 exponent-expression       = postfix-expression | (postfix-expression "**" exponent-expression);
-postfix-expression        = primary-expression {("." identifier) | ("(" [ternary-expression {"," ternary-expression}] ")") | ("[" (expression | ([expression] ".." [expression])) "]")};
+postfix-expression        = primary-expression {("." identifier) | ("(" [ternary-expression {"," ternary-expression} [","]] ")") | ("[" (expression | ([expression] ".." [expression])) "]")};
 primary-expression        = literal | grouping-expression | identifier | lambda-expression | struct-init;
 
 (* Statements *)
@@ -92,42 +92,42 @@ pattern               = wildcard-pattern | literal-pattern | capture-pattern | s
 wildcard-pattern      = "_";
 literal-pattern       = literal;
 capture-pattern       = path;
-struct-pattern        = path "{" [field-pattern {"," field-pattern}] "}";
+struct-pattern        = path "{" [field-pattern {"," field-pattern} [","]] "}";
 field-pattern         = identifier [":" pattern];
-tuple-variant-pattern = path "(" pattern {"," pattern} ")";
-tuple-pattern         = "(" pattern "," [pattern {"," pattern}] ")";
+tuple-variant-pattern = path "(" pattern {"," pattern} [","] ")";
+tuple-pattern         = "(" pattern "," [pattern {"," pattern} [","]] ")";
 
 (* Data Structure Modifiers *)
 visibility-modifier = "Public" | "Private";
-inherits-modifier   = ":" datatype {"," datatype};
+inherits-modifier   = ":" datatype {"," datatype} [","];
 
 (* Generics *)
 generic-param  = identifier [":" path {"+" path}];
-generic-params = "<" generic-param {"," generic-param} ">";
+generic-params = "<" generic-param {"," generic-param} [","] ">";
 
 (* Invokations *)
 invoke-declaration  = "Invoke" path ["As" identifier] ";"; 
 alias-declaration   = [visibility-modifier] "Alias" identifier [generic-params] "=" datatype ";";
 
 (* Functions *)
-function-declaration = [visibility-modifier] [purity-modifier] "Func" identifier [generic-params] "(" [parameter {"," parameter}] ")" [":" datatype] block-statement;
+function-declaration = [visibility-modifier] [purity-modifier] "Func" identifier [generic-params] "(" [parameter {"," parameter} [","]] ")" [":" datatype] block-statement;
 purity-modifier      = "Pure" | "Impure";
 parameter            = "Self" | (identifier ":" datatype);
 
 (* Classes *)
 class-declaration = [visibility-modifier] "Class" identifier [generic-params] [inherits-modifier] "(" [field-declaration] ")" "{" {function-declaration} "}";
-field-declaration = [visibility-modifier] identifier ":" datatype {"," [visibility-modifier] identifier ":" datatype};
+field-declaration = [visibility-modifier] identifier ":" datatype {"," [visibility-modifier] identifier ":" datatype} [","];
 
 (* Traits *)
 trait-declaration  = [visibility-modifier] "Trait" identifier [generic-params] [inherits-modifier] "{" {function-declaration | function-signature} "}";
-function-signature = [visibility-modifier] [purity-modifier] "Func" identifier [generic-params] "(" [parameter {"," parameter}] ")" [":" datatype] ";";
+function-signature = [visibility-modifier] [purity-modifier] "Func" identifier [generic-params] "(" [parameter {"," parameter} [","]] ")" [":" datatype] ";";
 
 (* Structs *)
 struct-declaration = [visibility-modifier] "Struct" identifier [generic-params] "{" [field-declaration] "}";
 
 (* Enums *)
-enum-variant     = identifier [(":" datatype) | ("(" datatype {"," datatype} ")")];
-enum-declaration = [visibility-modifier] "Enum" identifier [generic-params] "{" enum-variant {"," enum-variant} "}";
+enum-variant     = identifier [(":" datatype) | ("(" datatype {"," datatype} [","] ")")];
+enum-declaration = [visibility-modifier] "Enum" identifier [generic-params] "{" enum-variant {"," enum-variant} [","] "}";
 
 (* Constants *)
 const-declaration = [visibility-modifier] "Const" identifier ":" datatype "=" ternary-expression ";";
@@ -143,8 +143,8 @@ char-literal        = "'" ((unicode-char - "'") | ("\" unicode-char)) "'";
 int-literal         = {number}+;
 float-literal       = int-literal "." int-literal;
 bool-literal        = "True" | "False";
-array-literal       = "[" [ternary-expression {"," ternary-expression}] "]";
-tuple-literal       = "(" ternary-expression "," [ternary-expression {"," ternary-expression}] ")";
+array-literal       = "[" [ternary-expression {"," ternary-expression} [","]] "]";
+tuple-literal       = "(" ternary-expression "," [ternary-expression {"," ternary-expression} [","]] ")";
 null-literal        = "Null";
 
 (* Comments *)
